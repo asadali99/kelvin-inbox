@@ -48,11 +48,7 @@ def read_json(path: Path) -> dict:
 
 
 def load_report(args: argparse.Namespace, config: dict | None = None) -> dict:
-    """Return a marked copy of the saved demo or run and save a fresh model review.
-
-    Custom inputs and configurations default to a separate local output directory
-    so experimenting with another inbox leaves the sample report intact.
-    """
+    """Keep fresh results separate from the run cited in the client note."""
     if args.demo:
         report = read_json(SNAPSHOT)
         report["savedRun"] = True
@@ -61,8 +57,7 @@ def load_report(args: argparse.Namespace, config: dict | None = None) -> dict:
     config_path = args.config or ROOT / "config/kelvin.json"
     config = config or read_json(config_path)
     inbox = args.input or ROOT / config.get("local", {}).get("input", "data/client-inbox.json")
-    custom = args.input or args.config or inbox != ROOT / "data/client-inbox.json"
-    output = args.output or (ROOT / "output/local/queue.json" if custom else SNAPSHOT)
+    output = args.output or ROOT / "output/local/queue.json"
     if output.exists() and (output.samefile(inbox) or output.samefile(config_path)):
         raise SystemExit("--output must be different from --input and --config.")
 

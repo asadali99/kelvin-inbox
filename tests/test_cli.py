@@ -60,6 +60,22 @@ class CliTests(unittest.TestCase):
             ):
                 app.arguments(["--demo", option, "another.json"])
 
+    def test_fresh_run_preserves_the_included_demo(self):
+        """A reviewer can rerun the model and still open the report in the client note."""
+        with (
+            TemporaryDirectory() as temp,
+            patch.object(app, "ROOT", Path(temp)),
+            patch.object(app, "SNAPSHOT", Path(temp) / "output/queue.json"),
+            patch("src.triage.triage", return_value={"source": "fresh"}),
+            redirect_stdout(io.StringIO()),
+        ):
+            app.save_report({"source": "original"}, app.SNAPSHOT)
+            app.save_report({"inbox": []}, app.ROOT / "data/client-inbox.json")
+            app.load_report(app.arguments([]), {"model": "test", "teams": []})
+            self.assertEqual(app.read_json(app.SNAPSHOT)["source"], "original")
+            fresh = app.read_json(app.ROOT / "output/local/queue.json")
+            self.assertEqual(fresh["source"], "fresh")
+
     def test_saved_run_covers_every_input_once_and_uses_matching_bookings(self):
         data = app.read_json(app.ROOT / "data/client-inbox.json")
         report = app.read_json(app.SNAPSHOT)

@@ -1,41 +1,62 @@
 # Kelvin inbox review
 
-Kelvin wants automatic replies by Monday. **24 sample emails became 21 cases and 8 draft replies.** I’d start with supervised review. The Python app can also read an IMAP mailbox and reply over SMTP for a narrow set of verified appointment questions. The sample and saved demo never send mail.
+**24 emails became 21 cases. Eight had enough information for a draft.** The team can check the evidence, edit a reply or redirect a case. I’d start Monday with a person reviewing every case. The 7 a.m. export can tell an agent when a visit was booked, but it can’t tell a customer where the technician is now.
 
-[Client note](CLIENT-NOTE.md) · [All 24 results](output/queue.json) · [35-second walkthrough](output/walkthrough.webm) · [Original sample](data/client-inbox.json)
+[Client note](CLIENT-NOTE.md) · [Results for all 24 emails](output/queue.json) · [35-second walkthrough](output/walkthrough.webm) · [Original sample](data/client-inbox.json)
 
-## Try the saved review
+## Run it
 
-Run this from the repository root with Python 3.10 or newer. No install, API key or network access is needed for the demo.
+Use Python 3.10 or newer. No packages to install. Run this from the repository root to open the saved review offline.
 
 ```sh
 python app.py --demo
 ```
 
-Open [localhost on port 4173](http://127.0.0.1:4173). The **Saved run** label means you’re viewing the included model output. Press Ctrl+C in the terminal to stop the server.
+Visit [127.0.0.1:4173](http://127.0.0.1:4173). **Saved run** means the app is displaying the included results. No model call or mailbox connection is made. Press Ctrl+C to stop.
 
-| Outcome | Cases | What to check |
+| Command | What it does |
+| --- | --- |
+| `python app.py` | Process the sample with the model and open the new queue. |
+| `python app.py --build` | Process the sample and write JSON without starting the dashboard. |
+| `python -m unittest discover -v` | Run the tests offline, including message coverage, ticket mismatches and unsafe drafts. |
+
+Fresh runs use **GPT-6 Luna** via the OpenAI Responses API when `OPENAI_API_KEY` is set, otherwise through a signed-in Codex CLI on your PATH. I used Codex for the included run. Model answers can vary. Fresh results go to `output/local/queue.json`, separate from the saved demo. Use `--input other.json` for another fictional inbox in the same format.
+
+## Check the decisions
+
+| Outcome | Cases | What to look for |
 | --- | ---: | --- |
-| Escalate | 4 | The microwave incident comes first, even without a ticket number. |
-| Manual review | 7 | Search for SR-40112. Dispatch sees all three emails together. The morning export can’t give a live ETA. |
-| Draft | 8 | Search for SR-40099. Two emails share one draft. Compare its date and time with the booking. |
-| Other | 2 | The overdue supplier invoice goes to accounts payable. |
+| Escalate | 4 | The microwave incident comes first without a ticket number. The warranty email has its identity number masked. |
+| Manual review | 7 | Search for SR-40112. Dispatch sees three messages together. The booking alone can’t establish an arrival time. |
+| Draft | 8 | Search for SR-40099. Two messages share one draft. Compare its date and time with the booking. |
+| Other | 2 | The supplier invoice goes to accounts payable. The sales pitch gets no customer reply. |
 
-Try **Edit routing** or **Edit draft**, then **Save review**. **Mark reviewed** accepts a suggestion unchanged. Corrections stay in this browser for the same report. **Export reviews** downloads the original suggestions alongside the corrections. Export before rerunning.
+Try **Edit routing** or **Edit draft**, then **Save review**. **Mark reviewed** accepts a suggestion unchanged. Corrections stay in this browser for the same report. **Export reviews** downloads the suggestions and corrections together. No browser action sends mail.
 
-## Process the inbox again
+## How it works
 
-```sh
-python app.py
-```
+1. [Python matches complete ticket references](src/tickets.py) and [groups the messages](src/triage.py) in time order. A partial reference like `SR-4011` is never completed by guessing. Each email appears once in `cases[].messages`. The `reviewWith` field points to the case that covers it.
+2. [Luna](src/model.py) sees masked text, lookup results, service status and relative visit timing. The [prompt](src/review-prompt.txt) asks it to choose the route, priority and owner, explain the decision and write in the customer’s language.
+3. Python checks the [response structure](src/review.schema.json) and matches answers by case key. It inserts the actual booking details into drafts. Missing or repeated keys stop the run. Missing facts or invented digits withhold the draft. A reviewer still needs to check the meaning.
 
-The checked-in config selects `local`. Fresh reviews use **GPT-6 Luna** through the OpenAI Responses API if `OPENAI_API_KEY` is set, or a signed-in Codex CLI on your PATH otherwise. I used Codex for the included run. Model answers can vary. A successful local run replaces `output/queue.json` and serves the new queue.
+I checked all six scheduled drafts against their dates and windows. The other two drafts described a pending part or technician assignment without promising a date. The sample has no sender addresses, so agents must verify that grouped messages belong together.
 
-- `python app.py --build` generates JSON only.
-- `python app.py --input other.json` processes another fictional inbox in the same format and saves to `output/local/queue.json`. Use `--config` to change [client settings](config/kelvin.json).
-- `python -m unittest discover -v` runs the tests offline. They check the saved report against the input, as well as masking, mismatched results, duplicate records, missing references and unsupported drafts.
+**Use fictional data for evaluation.** The app masks the sample’s identity number, phone number and references before inference. Masking can miss personal data. The sample is processed in batches of up to 25 cases. Mailbox mode processes one conversation at a time.
 
-## Switch the input
+## What I’d change next
+
+I’d compare the queue with agents’ decisions on a second week of mail, starting with any safety issue the model missed. I’d measure handling time and how many drafts agents use unchanged before considering automatic replies.
+
+At 1,800 emails a week, two minutes per email adds up to **20 hours per person per week** for the three agents. They’d need a shared queue, restricted access, retention limits and a way to acknowledge urgent cases.
+
+Assuming 1,000 input and 250 output tokens per email at [Luna’s standard rates](https://developers.openai.com/api/docs/models/gpt-6-luna), inference would cost about **$0.41 per week**. I’d budget another $40 per month for hosting, storage and monitoring. These are estimates. Staff time, integration and existing licenses are separate.
+
+## Optional connector prototype
+
+The sample has no sender addresses. I tested delivery with fictional addresses and a simulated booking service. The prototype has not been connected to Kelvin’s systems. The checked-in settings select local review and disable live sending.
+
+<details>
+<summary>Run the sandbox or inspect the proposed ticket API and live settings</summary>
 
 Change `mode` in [config/kelvin.json](config/kelvin.json), or override it for one run with `--mode`. Run `python app.py` in any mode. The dashboard runs on loopback.
 
@@ -51,7 +72,7 @@ Change `mode` in [config/kelvin.json](config/kelvin.json), or override it for on
 python app.py --mode sandbox --once
 ```
 
-This starts a [temporary HTTP service](src/sandbox.py) on loopback and generates two messages about the same future booking. It uses the configured model and simulates sender authentication. In my run the registered address got a reply in the local outbox. The other request went to review without booking details. The terminal prints the mailbox and report paths. No mail leaves the machine.
+This starts a [temporary HTTP service](src/sandbox.py) on loopback and generates two messages about the same future booking. It uses the configured model and simulates sender authentication. In my run the registered address got a reply in the local outbox. The other request went to review without booking details. The terminal prints the mailbox and report paths. The sandbox never contacts SMTP. Masked message text still goes to the model.
 
 Omit `--once` to open the dashboard and poll every `mailbox.pollSeconds` seconds. For your own fixtures set `mailbox.sandboxTicketApiUrl` to a service such as `http://127.0.0.1:8080/v1/tickets` and put fictional messages with From, Date and Message-ID headers in `<mailbox.sandboxDir>/inbox/`. Leave the URL null for the built-in example.
 
@@ -85,24 +106,6 @@ The receiving server must strip forged [Authentication-Results headers](https://
 
 The [delivery journal](src/journal.py) under `output/local/` records each claim before SMTP. A timeout or interrupted send stays flagged for reconciliation. Check the mailbox before manually replying. Keep the journal across restarts. It contains review data and prevents replay. Browser edits never send or retry mail.
 
-## How the decisions work
+[The worker](src/worker.py) uses separate [mail](src/imap_smtp.py) and [ticket](src/ticket_api.py) connectors. Both the worker and the sample run use the same model and draft checks. The ticket lookup, mailbox check and SMTP send are separate operations, so a change can still arrive between them. I’d verify the provider’s support for reserving a conversation before enabling delivery.
 
-1. Python [extracts exact references](src/tickets.py). The local sample has no sender addresses, so it groups messages by unique ticket match. The mailbox worker groups by sender and email thread before looking up a booking. Each ID appears once in `cases[].messages`, with its disposition and `reviewWith` ID.
-2. [Luna](src/model.py) reads masked subjects and bodies, lookup results, service status and relative visit timing. It [chooses priority, route and owner](src/review-prompt.txt), explains its decision and writes the draft in the customer’s language when appropriate.
-3. Python matches the returned case keys and fills in booking facts from the source record. It withholds drafts with invented numbers or missing fields. It can’t verify every sentence. In the saved run I checked all six scheduled drafts against the exported dates and slots. Neither pending case claimed a visit date.
-
-**Use fictional data for evaluation.** The sample’s contact numbers, identity number and references are masked before inference. Masking can miss personal data. Only the fictional replay batches unrelated cases. Mailbox mode isolates each conversation. The registered address stays out of the model input and review queue.
-
-### Where to start in the code
-
-[app.py](app.py) chooses the input mode. The [mailbox worker](src/worker.py) coordinates independent [mail](src/imap_smtp.py) and [ticket](src/ticket_api.py) connectors. Both the local replay and worker call [`review_batch()`](src/triage.py). The `ReviewProvider` interface lets [offline tests](tests/test_triage.py) exercise the same safeguards as the live model.
-
-Local replay batches up to 25 cases per request. [The response schema](src/review.schema.json) defines the fields. `validate_reviews()` matches answers by case key, so a reordered response is safe. A missing or repeated key stops the run before saving. When only a draft fails a booking check, `assemble()` keeps the case for manual review and records why. The [browser](web/app.js) keeps human edits separate from the original suggestions.
-
-## What I’d change first
-
-I’d run the pilot in preview against Kelvin’s test systems and compare every proposed reply with an agent’s decision. The ticket read, mailbox check and SMTP send are separate operations. A change can still arrive between them. Before enabling delivery I’d ask whether the provider can reserve a conversation and reject a reply against an outdated booking version.
-
-At 1,800 emails a week, two minutes of review per email would take **20 hours per agent per week** across three agents. I’d add a shared queue with restricted access, retention controls and acknowledgement of urgent cases. During the pilot I’d measure handling time, corrections, missed escalations and incorrect disclosures.
-
-For a rough API budget, assume 1,000 input and 250 output tokens per email. At [Luna’s standard rates](https://developers.openai.com/api/docs/models/gpt-6-luna) of $0.10 and $0.50 per million tokens respectively, that’s **about $0.41/week** for inference. I’d allow another $40/month for hosting, storage and monitoring. These estimates exclude staff time, integration work and existing licenses.
+</details>
