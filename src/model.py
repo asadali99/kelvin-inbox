@@ -131,6 +131,8 @@ class Reviewer:
                 return subprocess.run(
                     command,
                     cwd=cwd,
+                    # Mailbox credentials belong only to the IMAP/SMTP connector.
+                    env={k: v for k, v in os.environ.items() if not k.upper().startswith("MAIL_")},
                     check=True,
                     timeout=240,
                     encoding="utf-8",

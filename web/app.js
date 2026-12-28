@@ -44,7 +44,21 @@ const badge = (route, priority) =>
 
 // The display mode must not change the storage key for an identical report.
 const { savedRun, ...report } = await fetch('/queue.json').then((r) => r.json());
-const { brand, cases, exportedAt, messageCount, timeZone, zoneLabel } = report;
+const { brand, cases, exportedAt, timeZone, zoneLabel } = report;
+const sandbox = report.mode === 'sandbox';
+const deliveryLabels = {
+  sent: sandbox ? 'Local outbox' : 'Sent via SMTP',
+  held: 'Held for review',
+  preview: 'Preview only',
+  pending: 'Check delivery',
+  uncertain: 'Check delivery',
+};
+if (report.mailbox) {
+  const mode = sandbox ? 'Sandbox' : report.autoReply ? 'Live · Auto-reply' : 'Live · Preview';
+  $('.mode').textContent = mode;
+  $('#status').querySelector('[value="open"]').textContent = 'Needs attention';
+  $('#status').add(new Option(deliveryLabels.sent, 'sent'));
+}
 document.title = `Inbox review · ${brand}`;
 $('#monogram').textContent = Array.from(brand)[0].toUpperCase();
 $('#brand').textContent = brand;
@@ -61,8 +75,9 @@ const hash = await crypto.subtle.digest(
   'SHA-256',
   new TextEncoder().encode(JSON.stringify(report)),
 );
-const storageKey = 'inbox-reviews:' + Array.from(new Uint8Array(hash)).join('-');
-// Key by report content and case ID so another run cannot inherit unrelated edits.
+// Connected queues grow over time. Scope their corrections to the mailbox and stable email IDs.
+const storageKey =
+  'inbox-reviews:' + (report.mailbox || Array.from(new Uint8Array(hash)).join('-'));
 let reviews = new Map(JSON.parse(localStorage.getItem(storageKey) || '[]'));
 let filter = 'all',
   selected = cases[0]?.id,
@@ -76,7 +91,10 @@ const visible = () => {
   return cases.filter(
     (c) =>
       (filter === 'all' || routeFor(c) === filter) &&
-      (state === 'all' || reviews.has(c.id) === (state === 'done')) &&
+      (state === 'all' ||
+        (state === 'sent' && c.delivery === 'sent') ||
+        (state === 'open' && c.delivery !== 'sent' && !reviews.has(c.id)) ||
+        (state === 'done' && reviews.has(c.id))) &&
       [
         c.ref,
         c.order,
@@ -124,6 +142,7 @@ function row(c) {
     <time>${time(message.received)}</time></span>
     <span class="line">${badge(routeFor(c), c.priority)}<span class="topic">${escape(c.topic)}</span>
     ${reviews.has(c.id) ? '<span class="done" title="Reviewed">' + icon('check') + ' Reviewed</span>' : ''}</span>
+    ${c.delivery ? '<span class="delivery">' + deliveryLabels[c.delivery] + '</span>' : ''}
   </button>`;
 }
 
@@ -148,7 +167,7 @@ function evidence(c) {
       ticket
         ? `${ticket.product ? '<span>' + escape(ticket.product) + '</span>' : ''}<span>${escape(status)}</span>
     ${schedule(ticket)}
-    <small>Exported ${time(exportedAt)} ${escape(zoneLabel)}</small>`
+    <small>Exported ${c.exportedAt ? date(c.exportedAt) + ' · ' : ''}${time(c.exportedAt || exportedAt)} ${escape(zoneLabel)}</small>`
         : c.order
           ? 'Order data unavailable'
           : 'No unique match'
@@ -181,6 +200,11 @@ function detail(c, position, length) {
   const route = routeFor(c);
   const grouped = c.messages.length > 1;
   const draft = reviewed ? reviewed.draft : c.draft;
+  const delivered = c.delivery === 'sent';
+  const uncertain = ['uncertain', 'pending'].includes(c.delivery);
+  const note = uncertain
+    ? 'Check the mailbox before replying. Automatic retries are blocked.'
+    : c.deliveryReason;
   $('#detail').innerHTML = `
     <div class="toolbar">
       <button class="mobile" id="back">${icon('left')}Cases</button>
@@ -196,19 +220,20 @@ function detail(c, position, length) {
         .map(
           (m, index) => `<div class="message">
         ${index > 0 ? '<strong>' + escape(m.subject) + '</strong>' : ''}
-        <div class="meta">${icon('mail')}${escape(m.id)} <span>·</span> ${date(m.received)} <span>·</span> ${time(m.received)} ${escape(zoneLabel)}</div>
+        <div class="meta">${icon('mail')}${escape(report.mailbox ? m.id.slice(0, 10) : m.id)} <span>·</span> ${date(m.received)} <span>·</span> ${time(m.received)} ${escape(zoneLabel)}</div>
         <p>${escape(m.body)}</p>
       </div>`,
         )
         .join('')}
       ${evidence(c)}
+      ${c.delivery ? `<p class="${delivered ? 'reviewed' : 'warning'}"><strong>${deliveryLabels[c.delivery]}</strong>${note ? ' · ' + escape(note) : ''}</p>` : ''}
       ${c.blockedReason ? '<p class="warning"><strong>Draft withheld</strong> · ' + escape(c.blockedReason) + '</p>' : ''}
       <article class="${c.route}">
         <h3>${icon(c.route)}${escape(c.topic)} <span>${icon('manual')}${reviewed ? 'Suggested · ' : ''}${escape(c.owner)}</span></h3>
-        <p>${escape(c.reason)}</p><h4>Next step</h4>
-        <p>${escape(c.action)}</p>
+        <p>${escape(c.reason)}</p>
+        ${delivered ? '' : '<h4>Next step</h4><p>' + escape(c.action) + '</p>'}
       </article>
-      ${!editing && draft ? `<div class="reply"><h3>${icon('draft')}Reply draft</h3><p>${escape(draft)}</p></div>` : ''}
+      ${!editing && draft ? `<div class="reply"><h3>${icon('draft')}${delivered ? 'Outgoing reply' : 'Reply draft'}</h3><p>${escape(draft)}</p></div>` : ''}
       ${
         !editing && reviewed
           ? `<div class="reviewed">${icon('check')}Reviewed · ${badges[route]} · ${escape(reviewed.owner)}
@@ -218,7 +243,7 @@ function detail(c, position, length) {
       ${editing ? reviewForm(c, reviewed) : ''}
     </div>
     ${
-      editing
+      editing || delivered
         ? ''
         : `<footer>
       <span>${icon('shield')}${draft ? 'Draft only' : 'No reply drafted'}</span>
@@ -239,6 +264,7 @@ function bindCaseActions(c, position, reviewed) {
   $('#back').onclick = () => document.body.classList.remove('show-detail');
   $('#prev').onclick = () => select(visible()[position - 1].id);
   $('#next').onclick = () => select(visible()[position + 1].id);
+  if (c.delivery === 'sent') return;
   if (editing) {
     const form = $('#correction');
     const fields = form.elements;
@@ -292,9 +318,9 @@ function select(id) {
 
 /** Recompute counts and selection after a filter, navigation or review change. */
 function render() {
-  const done = reviews.size;
+  const done = cases.filter((c) => reviews.has(c.id) || c.delivery === 'sent').length;
   $('#progress').innerHTML =
-    `<div><b>${done} of ${cases.length}</b> reviewed</div><progress value="${done}" max="${cases.length || 1}"></progress>`;
+    `<div><b>${done} of ${cases.length}</b> ${report.mailbox ? 'handled' : 'reviewed'}</div><progress value="${done}" max="${cases.length || 1}"></progress>`;
   $('#filters').innerHTML = Object.entries(labels)
     .map(
       ([key, label]) =>
@@ -323,9 +349,30 @@ function reset() {
 }
 
 document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
-$('#summary').innerHTML =
-  `${icon('calendar')}${date(exportedAt)} <span>·</span> ${messageCount} message${messageCount === 1 ? '' : 's'} <span>·</span> ${cases.length} case${cases.length === 1 ? '' : 's'}
+function showSummary() {
+  const { exportedAt, messageCount } = report;
+  $('#summary').innerHTML =
+    `${icon('calendar')}${date(exportedAt)} <span>·</span> ${messageCount} message${messageCount === 1 ? '' : 's'} <span>·</span> ${cases.length} case${cases.length === 1 ? '' : 's'}
   <span class="source">${savedRun ? 'Saved run · ' : ''}${escape(report.source)}</span>`;
+}
+
+/** Read the worker's latest snapshot without interrupting a correction in progress. */
+async function refreshQueue() {
+  if (editing) return;
+  try {
+    const next = await fetch('/queue.json').then((r) => r.json());
+    if (editing || next.mailbox !== report.mailbox) return;
+    if (JSON.stringify(next.cases) === JSON.stringify(cases)) return;
+    cases.splice(0, cases.length, ...next.cases);
+    Object.assign(report, next, { cases });
+    showSummary();
+    render();
+  } catch {
+    toast('Queue refresh failed. Showing the last successful review.');
+  }
+}
+showSummary();
+if (report.mailbox) setInterval(refreshQueue, 15000);
 $('#filters').onclick = (event) => {
   const button = event.target.closest('button');
   if (button) {

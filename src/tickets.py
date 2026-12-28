@@ -4,8 +4,34 @@ Mask contact details in both the UI and the model input. Replace service and
 order references only in the model input so staff can still find the record.
 """
 
+import csv
 import re
 from datetime import date
+from pathlib import Path
+
+
+def read_ticket_csv(path: Path) -> dict:
+    """Read one independent service export, including trusted owner addresses.
+
+    Require an explicit snapshot time. Copying an old file must not make it
+    look fresh. The verified_email column stays local to the delivery check.
+    """
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        required = {"exported_at", "ticket", "status", "visit_date", "slot", "verified_email"}
+        fields = reader.fieldnames or []
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError("Missing or duplicate service columns.")
+        records = []
+        stamps = set()
+        for row in reader:
+            if None in row or None in row.values():
+                raise ValueError("Invalid service row.")
+            stamps.add(row.pop("exported_at").strip())
+            records.append({name: value.strip() or None for name, value in row.items()})
+    if len(stamps) != 1:
+        raise ValueError("Expected one nonempty service snapshot.")
+    return {"exported_at": stamps.pop(), "tickets": records}
 
 
 def mask(text: str) -> str:
@@ -44,6 +70,7 @@ class TicketIndex:
             raise ValueError("Service and order prefixes must be distinct letters.")
         self.pattern = re.compile(rf"\b({self.service}|{order})[ -]*(\d[\w-]*)", re.I)
         self.records: dict[str, dict | None] = {}
+        self.owners: dict[str, str] = {}
         self.widths: set[int] = set()
         for row in tickets:
             match = self.pattern.fullmatch(row["ticket"].strip())
@@ -55,6 +82,12 @@ class TicketIndex:
             record = {k: row.get(k) for k in ("product", "status", "visit_date", "slot")}
             record.update(ticket=ref, validSchedule=valid_schedule(record))
             self.records[ref] = None if ref in self.records else record
+            self.owners[ref] = row.get("verified_email") or ""
+
+    def confirms(self, record: dict, sender: str) -> bool:
+        """Match one unchanged booking and its registered address immediately before sending."""
+        ref = record["ticket"]
+        return bool(sender and self.records.get(ref) == record and self.owners.get(ref) == sender)
 
     def redact(self, text: str) -> str:
         """Preserve the distinction between a service ticket and a sales order."""

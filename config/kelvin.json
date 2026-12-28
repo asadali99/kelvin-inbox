@@ -1,7 +1,27 @@
 {
+  "mode": "local",
+  "local": {
+    "input": "data/client-inbox.json"
+  },
+  "mailbox": {
+    "ticketsFile": "private/tickets.csv",
+    "sandboxDir": "private/mailbox",
+    "maxAgeMinutes": 60,
+    "pollSeconds": 60
+  },
+  "live": {
+    "autoReply": false,
+    "imapHost": "imap.example.com",
+    "imapPort": 993,
+    "smtpHost": "smtp.example.com",
+    "smtpPort": 465,
+    "folder": "INBOX",
+    "authServer": "mx.example.com"
+  },
   "brand": "Kelvin",
   "signature": "Kelvin Home Appliances",
   "timeZone": "Asia/Kolkata",
+  "utcOffsetMinutes": 330,
   "zoneLabel": "IST",
   "servicePrefix": "SR",
   "orderPrefix": "KH",

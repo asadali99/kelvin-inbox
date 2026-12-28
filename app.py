@@ -1,11 +1,14 @@
-"""Run a fresh inbox review or inspect a saved report on loopback."""
+"""Review the fictional export or poll a configured mailbox and display its queue."""
 
 import argparse
 import json
 import os
+import sqlite3
 import sys
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT = ROOT / "output/queue.json"
@@ -16,14 +19,16 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="View the saved report without inference")
-    mode.add_argument("--build", action="store_true", help="Run inference and write JSON only")
+    mode.add_argument("--build", action="store_true", help="Process local JSON without serving")
+    mode.add_argument("--once", action="store_true", help="Poll a mailbox once, then exit")
+    parser.add_argument("--mode", choices=("local", "sandbox", "live"), help="Override config mode")
     parser.add_argument("--input", type=Path, help="Inbox and service tickets JSON")
     parser.add_argument("--config", type=Path, help="Client configuration JSON")
     parser.add_argument("--output", type=Path, help="Destination for a fresh review")
     parser.add_argument("--port", type=int, default=os.getenv("PORT", "4173"))
     args = parser.parse_args(argv)
-    if args.demo and (args.input or args.config or args.output):
-        parser.error("--demo cannot be combined with --input, --config or --output")
+    if args.demo and (args.mode or args.input or args.config or args.output):
+        parser.error("--demo cannot be combined with mode, input, config or output overrides")
     if not 0 <= args.port <= 65535:
         parser.error("Port must be between 0 and 65535")
     return args
@@ -40,7 +45,7 @@ def read_json(path: Path) -> dict:
         raise SystemExit(f"Cannot read a UTF-8 JSON object from {path}.") from exc
 
 
-def load_report(args: argparse.Namespace) -> dict:
+def load_report(args: argparse.Namespace, config: dict | None = None) -> dict:
     """Return a marked copy of the saved demo or run and save a fresh model review.
 
     Custom inputs and configurations default to a separate local output directory
@@ -51,30 +56,96 @@ def load_report(args: argparse.Namespace) -> dict:
         report["savedRun"] = True
         return report
 
-    inbox = args.input or ROOT / "data/client-inbox.json"
     config_path = args.config or ROOT / "config/kelvin.json"
-    output = args.output or (
-        ROOT / "output/local/queue.json" if args.input or args.config else SNAPSHOT
-    )
-    data, config = read_json(inbox), read_json(config_path)
+    config = config or read_json(config_path)
+    inbox = args.input or ROOT / config.get("local", {}).get("input", "data/client-inbox.json")
+    custom = args.input or args.config or inbox != ROOT / "data/client-inbox.json"
+    output = args.output or (ROOT / "output/local/queue.json" if custom else SNAPSHOT)
     if output.exists() and (output.samefile(inbox) or output.samefile(config_path)):
         raise SystemExit("--output must be different from --input and --config.")
 
     from src.model import Reviewer
     from src.triage import triage
 
+    data = read_json(inbox)
     reviewer = Reviewer(config)
     print(f"Reviewing {len(data['inbox'])} messages with {reviewer.source}...", flush=True)
     report = triage(data, config, reviewer)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    save_report(report, output)
     print(f"Saved {output}")
     return report
 
 
-def serve(report: dict, port: int) -> None:
+def save_report(report: dict, output: Path) -> None:
+    """Publish a complete JSON file only after serialization succeeds."""
+    from tempfile import NamedTemporaryFile
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=output.parent, delete=False
+    )
+    temp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(report, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+        temp.replace(output)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def mailbox_poll(config: dict, mode: str) -> Callable[[], dict]:
+    """Wire the selected transport to the independent service feed and review model."""
+    from src.mail import LocalConnector
+    from src.model import Reviewer
+    from src.tickets import read_ticket_csv
+    from src.worker import MailboxWorker
+
+    settings = config["mailbox"]
+    tickets = ROOT / settings["ticketsFile"]
+    age = settings["maxAgeMinutes"]
+    if isinstance(age, bool) or not isinstance(age, int) or age <= 0:
+        raise SystemExit("Set a positive mailbox.maxAgeMinutes in the configuration.")
+    if mode == "sandbox":
+        connector = LocalConnector(ROOT / settings["sandboxDir"])
+        auto_reply = True  # The only destination is a local outbox.
+    elif mode == "live":
+        from src.imap_smtp import ImapSmtpConnector
+
+        live = config["live"]
+        auto_reply = live.get("autoReply") is True
+        try:
+            connector = ImapSmtpConnector.from_config(live)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+    else:
+        raise ValueError("Unknown mailbox mode.")
+    if not tickets.is_file():
+        raise SystemExit("Set mailbox.ticketsFile to the service CSV before polling.")
+    folder = ROOT / "output/local" / mode / connector.account
+    worker = MailboxWorker(
+        connector,
+        lambda: read_ticket_csv(tickets),
+        Reviewer(config),
+        config,
+        folder / "delivery.sqlite",
+        mode,
+        auto_reply,
+    )
+    print(f"{mode} mode | {folder / 'queue.json'}", flush=True)
+
+    def poll() -> dict:
+        """Refresh the durable queue after one inbound and outbound cycle."""
+        report = worker.run_once()
+        save_report(report, folder / "queue.json")
+        return report
+
+    return poll
+
+
+def serve(
+    report: dict, port: int, poll: Callable[[], dict] | None = None, interval: int = 0
+) -> None:
     """Serve the in-memory report and review UI on loopback until interrupted.
 
     Pass port zero to let the operating system choose an available port.
@@ -108,26 +179,63 @@ def serve(report: dict, port: int) -> None:
             self.end_headers()
             self.wfile.write(body)
 
+    stop = Event()
+
+    def refresh() -> None:
+        """Poll serially so a slow model call cannot start overlapping cycles."""
+        if poll is None:
+            return
+        while not stop.wait(interval):
+            try:
+                latest = poll()
+                assets["/queue.json"] = ("application/json", json.dumps(latest).encode())
+            except (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, KeyError):
+                print(
+                    "Mailbox update failed. Keeping the previous queue and retrying.",
+                    file=sys.stderr,
+                )
+
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
-        server.serve_forever()
+        if poll and interval:
+            Thread(target=refresh, daemon=True).start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
 
 
 def main(argv: list[str] | None = None) -> int | None:
-    """Print a review summary and start the local server unless running with --build."""
+    """Select one input mode before any network connection or model request."""
     args = arguments(argv)
     try:
-        report = load_report(args)
+        config = {} if args.demo else read_json(args.config or ROOT / "config/kelvin.json")
+        mode = args.mode or config.get("mode", "local")
+        poll, interval = None, 0
+        if mode == "local":
+            if args.once:
+                raise SystemExit("Use --build for local JSON or --once for a mailbox.")
+            report = load_report(args, config)
+        elif mode in ("sandbox", "live"):
+            if args.build or args.input or args.output:
+                raise SystemExit("Mailbox modes use --once and their configured input and output.")
+            interval = config["mailbox"]["pollSeconds"]
+            if isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0:
+                raise SystemExit("Set mailbox.pollSeconds to a positive number of seconds.")
+            poll = mailbox_poll(config, mode)
+            report = poll()
+        else:
+            raise SystemExit("Choose local, sandbox or live mode.")
         print(
             f"{'Saved run | ' if args.demo else ''}{report['source']} | "
             f"{report['messageCount']} messages | {len(report['cases'])} cases"
         )
-        if not args.build:
-            serve(report, args.port)
+        if not args.build and not args.once:
+            serve(report, args.port, poll, interval)
     except KeyboardInterrupt:
         return 0
-    except OSError:
-        sys.exit("Check file permissions and whether the selected port is available.")
+    except (OSError, sqlite3.Error):
+        sys.exit("Check local file access, mailbox settings and the selected port.")
     except RuntimeError as error:
         sys.exit(f"{error} Use --demo for saved results.")
     except (ValueError, KeyError, TypeError, AttributeError, ImportError):

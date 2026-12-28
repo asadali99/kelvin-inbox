@@ -1,16 +1,44 @@
 """Check the saved output against the inbox and protect local files during CLI runs."""
 
 import io
+import json
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import app
 
 
 class CliTests(unittest.TestCase):
+    @patch("app.mailbox_poll")
+    def test_live_config_uses_only_the_connector_and_local_override_never_polls(self, factory):
+        with TemporaryDirectory() as temp:
+            settings = Path(temp) / "config.json"
+            config = app.read_json(app.ROOT / "config/kelvin.json")
+            config["mode"] = "live"
+            settings.write_text(json.dumps(config), encoding="utf-8")
+            factory.return_value.return_value = {"source": "test", "cases": [], "messageCount": 0}
+            with redirect_stdout(io.StringIO()), patch("app.load_report") as local:
+                app.main(["--config", str(settings), "--once"])
+                local.assert_not_called()
+                factory.assert_called_once_with(config, "live")
+                factory.return_value.assert_called_once_with()
+                factory.reset_mock()
+                local.return_value = {"source": "test", "cases": [], "messageCount": 0}
+                app.main(["--config", str(settings), "--mode", "local", "--build"])
+                local.assert_called_once()
+                factory.assert_not_called()
+
+    @patch("app.mailbox_poll")
+    def test_mixed_settings_do_not_contact_a_mailbox(self, factory):
+        for args in (["--build"], ["--input", "inbox.json"], ["--output", "queue.json"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                app.main(["--mode", "live", *args])
+        factory.assert_not_called()
+
     def test_demo_is_explicit_and_does_not_write_to_the_snapshot(self):
         original = app.SNAPSHOT.read_bytes()
         saved = app.load_report(app.arguments(["--demo"]))

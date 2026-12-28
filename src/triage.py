@@ -1,12 +1,12 @@
 """Turn an inbox and ticket snapshot into a review queue.
 
-The reviewer proposes each route and writes any reply. Local checks can withhold
-a draft, but only a human can verify the sender and authorize a response.
+The reviewer proposes each route and writes any reply. The mailbox worker
+separately checks identity and current evidence before allowing delivery.
 """
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -77,11 +77,25 @@ def timestamp(value: str) -> datetime:
     raise ValueError("Expected a timestamp with a time zone.")
 
 
-def group_mail(inbox: list[dict], index: TicketIndex, exported: datetime) -> list[Case]:
+def service_time(stamp: datetime, config: dict) -> datetime:
+    """Use the same service clock at inference and dispatch, even across midnight."""
+    try:
+        zone = ZoneInfo(config["timeZone"])
+    except ZoneInfoNotFoundError:
+        # Bare Windows installations may lack IANA data. The configured fallback
+        # is appropriate only for locations with a fixed UTC offset.
+        minutes = 0 if config["timeZone"] == "UTC" else config["utcOffsetMinutes"]
+        zone = timezone(timedelta(minutes=minutes))
+    return stamp.astimezone(zone)
+
+
+def group_mail(
+    inbox: list[dict], index: TicketIndex, exported: datetime, *, connected: bool = False
+) -> list[Case]:
     """Sort by receipt time and group messages only on a unique ticket match.
 
-    A shared reference alone cannot establish identity. The browser asks an
-    agent to verify the sender before relying on a group.
+    The sample lacks sender and thread identifiers. Connected messages must
+    also share both identifiers. Neither identifier goes into the report.
     """
     groups, seen, ordered = {}, set(), []
     for message in inbox:
@@ -102,12 +116,20 @@ def group_mail(inbox: list[dict], index: TicketIndex, exported: datetime) -> lis
         subject, body = email["subject"], email["body"]
         ref, order, ticket, match = index.lookup(subject + "\n" + body)
         # Two people can quote the same missing or duplicated reference.
-        group = ("ticket", ref) if ticket is not None else ("message", message_id)
+        group = ("message", message_id)
+        if ticket is not None:
+            if not connected:
+                group = ("ticket", ref)
+            elif email.get("sender") and email.get("thread_id"):
+                group = ("thread", email["sender"], email["thread_id"], ref)
         if group not in groups:
             groups[group] = Case(f"q{len(groups)+1}", ref, order, ticket, match)
         case = groups[group]
         case.order = case.order or order
-        case.current = case.current and exported <= received and exported.date() == received.date()
+        # A live ticket refresh may come after receipt. Historical replay must
+        # never use future evidence to simulate an earlier decision.
+        same_day = exported.date() == received.date()
+        case.current = case.current and same_day and (connected or exported <= received)
         masked = {"subject": mask(subject), "body": mask(body)}
         case.sensitive = case.sensitive or masked["subject"] != subject or masked["body"] != body
         case.messages.append({"id": message_id, "received": email["received"], **masked})
@@ -224,26 +246,33 @@ def assemble(case: Case, row: dict, exported: datetime, config: dict) -> dict:
 
 
 def triage(data: dict, config: dict, reviewer: ReviewProvider) -> dict:
-    """Review every case, then return one complete report with urgent items first.
+    """Adapt the supplied combined JSON export to the same pipeline as mailbox traffic."""
+    return review_mail(data["inbox"], data["open_tickets_export"], config, reviewer)
 
-    The caller owns file I/O. If any batch fails, no partial queue is returned.
+
+def review_mail(
+    inbox: list[dict],
+    snapshot: dict,
+    config: dict,
+    reviewer: ReviewProvider,
+    *,
+    connected: bool = False,
+) -> dict:
+    """Process mail and service evidence from independent sources, urgent items first.
+
+    Keep connected conversations in separate model calls. The fictional
+    sample can be batched. No provider metadata enters the model payload.
     """
-    snapshot = data["open_tickets_export"]
-    if not isinstance(data["inbox"], list) or not isinstance(snapshot["tickets"], list):
+    if not isinstance(inbox, list) or not isinstance(snapshot["tickets"], list):
         raise ValueError("Expected inbox and open_tickets_export.tickets arrays.")
-    exported = timestamp(snapshot["exported_at"])
-    try:
-        local_zone = ZoneInfo(config["timeZone"])
-    except ZoneInfoNotFoundError:
-        # Windows may lack IANA data. The snapshot gives the offset for this day.
-        local_zone = exported.tzinfo
-    exported = exported.astimezone(local_zone)
+    exported = service_time(timestamp(snapshot["exported_at"]), config)
 
     index = TicketIndex(snapshot["tickets"], config)
-    groups = group_mail(data["inbox"], index, exported)
+    groups = group_mail(inbox, index, exported, connected=connected)
+    batch_size = 1 if connected else BATCH_SIZE
     cases = []
-    for start in range(0, len(groups), BATCH_SIZE):
-        batch = groups[start : start + BATCH_SIZE]
+    for start in range(0, len(groups), batch_size):
+        batch = groups[start : start + batch_size]
         rows = reviewer.review([case.model_input(index) for case in batch])
         by_key = validate_reviews(rows, batch, config["teams"])
         cases.extend(assemble(case, by_key[case.key], exported, config) for case in batch)
@@ -255,6 +284,6 @@ def triage(data: dict, config: dict, reviewer: ReviewProvider) -> dict:
         "zoneLabel": config["zoneLabel"],
         "source": reviewer.source,
         "exportedAt": snapshot["exported_at"],
-        "messageCount": len(data["inbox"]),
+        "messageCount": len(inbox),
         "cases": cases,
     }
