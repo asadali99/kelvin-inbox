@@ -1,6 +1,6 @@
 # Kelvin inbox review
 
-**24 emails became 21 cases. Eight had enough information for a draft.** The team can check the evidence, edit a reply or redirect a case. I’d start Monday with a person reviewing every case. The 7 a.m. export can tell an agent when a visit was booked, but it can’t tell a customer where the technician is now.
+**24 emails became 21 cases. Eight had enough information for a draft.** The team can check the evidence, edit a reply or redirect a case. I’d keep sending off while the team compares its replies with the AI’s. The 7 a.m. export can tell an agent when a visit was booked, but it can’t tell a customer where the technician is now.
 
 [Client note](CLIENT-NOTE.md) · [Results for all 24 emails](output/queue.json) · [35-second walkthrough](output/walkthrough.webm) · [Original sample](data/client-inbox.json)
 
@@ -45,7 +45,7 @@ I checked all six scheduled drafts against their dates and windows. The other tw
 
 ## What I’d change next
 
-I’d compare the queue with agents’ decisions on a second week of mail, starting with any safety issue the model missed. I’d measure handling time and how many drafts agents use unchanged before considering automatic replies.
+For a few days, I’d have agents handle incoming mail independently before seeing the AI’s suggestions. Each day we’d compare routing, factual accuracy and missed escalations, review disagreements and test corrections on fresh cases. I’d target next Monday for automatic replies to verified future appointment questions only if the model matches the team’s accuracy with no missed critical escalations or incorrect disclosures. If the evidence is too limited, review continues.
 
 At 1,800 emails a week, two minutes per email adds up to **20 hours per person per week** for the three agents. They’d need a shared queue, restricted access, retention limits and a way to acknowledge urgent cases.
 
