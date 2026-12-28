@@ -1,16 +1,42 @@
-"""Group related messages, request model judgments and ground the proposed replies."""
+"""Turn an inbox and ticket snapshot into a review queue.
 
+The reviewer proposes each route and writes any reply. Local checks can withhold
+a draft, but only a human can verify the sender and authorize a response.
+"""
+
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-import re
+from typing import Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .model import SCHEMA
 from .tickets import TicketIndex, mask
 
+# Bound each model request while keeping all messages about a ticket together.
+BATCH_SIZE = 25
+# Display order is independent of how the model lists its results.
+ROUTE_ORDER = ("escalate", "manual", "draft", "other")
+
+
+class ReviewProvider(Protocol):
+    """Minimal interface shared by the live reviewer and offline test doubles."""
+
+    source: str
+
+    def review(self, cases: list[dict]) -> list[dict]:
+        """Return one proposal per case key, in any order."""
+        ...
+
 
 @dataclass
 class Case:
+    """Chronological messages and local evidence for a single review decision.
+
+    The temporary key connects the model answer to this case without revealing
+    an email ID. The latest message ID identifies the case in the final report.
+    """
+
     key: str
     ref: str | None
     order: str | None
@@ -21,8 +47,8 @@ class Case:
     current: bool = True
     days_to_visit: int | None = None
 
-    def model_input(self, index):
-        """Send only masked text, lookup evidence and relative timing, never the export."""
+    def model_input(self, index: TicketIndex) -> dict:
+        """Allow only masked text, lookup evidence, status and relative timing."""
         return {
             "key": self.key,
             "messages": [
@@ -40,7 +66,8 @@ class Case:
         }
 
 
-def timestamp(value):
+def timestamp(value: str) -> datetime:
+    """Parse an offset-aware timestamp so the host's local zone cannot change a date."""
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is not None:
@@ -50,7 +77,12 @@ def timestamp(value):
     raise ValueError("Expected a timestamp with a time zone.")
 
 
-def group_mail(inbox, index, exported):
+def group_mail(inbox: list[dict], index: TicketIndex, exported: datetime) -> list[Case]:
+    """Sort by receipt time and group messages only on a unique ticket match.
+
+    A shared reference alone cannot establish identity. The browser asks an
+    agent to verify the sender before relying on a group.
+    """
     groups, seen, ordered = {}, set(), []
     for message in inbox:
         if (
@@ -69,8 +101,8 @@ def group_mail(inbox, index, exported):
     for received, message_id, email in sorted(ordered):
         subject, body = email["subject"], email["body"]
         ref, order, ticket, match = index.lookup(subject + "\n" + body)
-        # Never combine unrelated mail just because both messages lack a ticket.
-        group = ("ticket", ref) if ref else ("message", message_id)
+        # Two people can quote the same missing or duplicated reference.
+        group = ("ticket", ref) if ticket is not None else ("message", message_id)
         if group not in groups:
             groups[group] = Case(f"q{len(groups)+1}", ref, order, ticket, match)
         case = groups[group]
@@ -80,13 +112,18 @@ def group_mail(inbox, index, exported):
         case.sensitive = case.sensitive or masked["subject"] != subject or masked["body"] != body
         case.messages.append({"id": message_id, "received": email["received"], **masked})
         if ticket and ticket["validSchedule"]:
+            # The latest email determines what "tomorrow" means for this case.
             visit = date.fromisoformat(ticket["visit_date"])
             case.days_to_visit = (visit - received.date()).days
     return list(groups.values())
 
 
-def validate_reviews(rows, batch, teams):
-    """Return decisions by opaque key. Never rely on the model's response order."""
+def validate_reviews(rows: list[dict], batch: list[Case], teams: list[str]) -> dict[str, dict]:
+    """Index proposals by case key and reject an invalid batch as a whole.
+
+    Reordering is harmless. Missing, duplicate or unexpected keys could attach
+    one customer's proposed reply to another customer's record.
+    """
     shape = SCHEMA["properties"]["reviews"]["items"]
     pending = {case.key for case in batch}
     result = {}
@@ -110,8 +147,14 @@ def validate_reviews(rows, batch, teams):
     return result
 
 
-def ground_draft(case, row, exported, config):
-    """Only validate an existing model proposal. No text or intent is generated here."""
+def ground_draft(
+    case: Case, row: dict, exported: datetime, config: dict
+) -> tuple[str | None, str | None]:
+    """Return a filled draft or a reason the suggestion needs manual review.
+
+    Require each expected placeholder exactly once. All numbers in the final
+    booking details come from the local record. The agent still checks meaning.
+    """
     ticket = case.ticket
     if case.sensitive or row["priority"] == "urgent":
         return None, "Urgent cases and messages with redacted personal data need a person."
@@ -150,7 +193,11 @@ def ground_draft(case, row, exported, config):
     return filled + "\n\n" + config["signature"], None
 
 
-def assemble(case, row, exported, config):
+def assemble(case: Case, row: dict, exported: datetime, config: dict) -> dict:
+    """Combine a proposal with local facts and link earlier mail to one case.
+
+    Preserve the original route and rejection reason when a draft is withheld.
+    """
     draft, blocked = None, None
     if row["route"] == "draft":
         draft, blocked = ground_draft(case, row, exported, config)
@@ -176,7 +223,11 @@ def assemble(case, row, exported, config):
     }
 
 
-def triage(data, config, reviewer):
+def triage(data: dict, config: dict, reviewer: ReviewProvider) -> dict:
+    """Review every case, then return one complete report with urgent items first.
+
+    The caller owns file I/O. If any batch fails, no partial queue is returned.
+    """
     snapshot = data["open_tickets_export"]
     if not isinstance(data["inbox"], list) or not isinstance(snapshot["tickets"], list):
         raise ValueError("Expected inbox and open_tickets_export.tickets arrays.")
@@ -191,15 +242,13 @@ def triage(data, config, reviewer):
     index = TicketIndex(snapshot["tickets"], config)
     groups = group_mail(data["inbox"], index, exported)
     cases = []
-    batch_size = 25
-    for start in range(0, len(groups), batch_size):
-        batch = groups[start : start + batch_size]
+    for start in range(0, len(groups), BATCH_SIZE):
+        batch = groups[start : start + BATCH_SIZE]
         rows = reviewer.review([case.model_input(index) for case in batch])
         by_key = validate_reviews(rows, batch, config["teams"])
         cases.extend(assemble(case, by_key[case.key], exported, config) for case in batch)
 
-    order = ["escalate", "manual", "draft", "other"]
-    cases.sort(key=lambda c: (c["priority"] != "urgent", order.index(c["route"])))
+    cases.sort(key=lambda c: (c["priority"] != "urgent", ROUTE_ORDER.index(c["route"])))
     return {
         "brand": config["brand"],
         "timeZone": config["timeZone"],

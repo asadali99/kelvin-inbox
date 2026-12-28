@@ -1,3 +1,5 @@
+"""Exercise the review pipeline on unfamiliar tickets with controlled model proposals."""
+
 import json
 import unittest
 from pathlib import Path
@@ -25,6 +27,7 @@ DRAFT = "Our diary as of {asOf} shows {ticket} booked for {date}, {window}."
 
 
 def dataset(*messages, tickets=None, exported="2028-03-12T09:15:00+05:30"):
+    """Build a fictional snapshot. An explicit empty ticket list simulates missing evidence."""
     return {
         "inbox": list(messages) or [INQUIRY.copy()],
         "open_tickets_export": {
@@ -35,6 +38,8 @@ def dataset(*messages, tickets=None, exported="2028-03-12T09:15:00+05:30"):
 
 
 class Reviewer:
+    """Record the model input and return proposals in reverse order by default."""
+
     source = "fake"
 
     def __init__(self, reorder=reversed, **decision):
@@ -58,6 +63,21 @@ class Reviewer:
 
 
 class TriageTests(unittest.TestCase):
+    def test_same_unresolved_reference_never_combines_two_messages(self):
+        other = dict(INQUIRY, id="second-mail", body="Please check this for my neighbour.")
+        for records in ([], [BOOKING, BOOKING.copy()]):
+            with self.subTest(matching_records=len(records)):
+                reviewer = Reviewer()
+                data = dataset(INQUIRY, other, tickets=records)
+                cases = triage(data, CONFIG, reviewer)["cases"]
+                self.assertEqual(len(reviewer.seen), 2)
+                self.assertEqual(len(cases), 2)
+                for case in cases:
+                    self.assertEqual(len(case["messages"]), 1)
+                    self.assertIsNone(case["ticket"])
+                    self.assertIsNone(case["draft"])
+                    self.assertEqual(case["route"], "manual")
+
     def test_relative_date_uses_the_latest_message_and_local_calendar_day(self):
         # The follow-up at 20:00 UTC is already the next day in India.
         follow_up = dict(

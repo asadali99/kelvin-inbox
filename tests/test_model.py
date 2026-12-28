@@ -1,3 +1,5 @@
+"""Test both model transports with simulated responses and no live credentials."""
+
 import io
 import json
 import subprocess

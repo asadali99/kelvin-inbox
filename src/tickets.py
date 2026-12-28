@@ -1,7 +1,11 @@
-"""Local evidence processing. These functions do not classify customer intent."""
+"""Look up service records and minimize the customer data sent for review.
 
-from datetime import date
+Mask contact details in both the UI and the model input. Replace service and
+order references only in the model input so staff can still find the record.
+"""
+
 import re
+from datetime import date
 
 
 def mask(text: str) -> str:
@@ -16,6 +20,7 @@ def mask(text: str) -> str:
 
 
 def valid_schedule(ticket: dict) -> bool:
+    """Require an ISO date and an increasing, same-day 24-hour window."""
     day, slot = ticket.get("visit_date"), ticket.get("slot")
     if not isinstance(day, str) or not isinstance(slot, str):
         return False
@@ -31,14 +36,15 @@ def valid_schedule(ticket: dict) -> bool:
 class TicketIndex:
     """Match the entire reference. Observed widths help diagnose typos, never complete them."""
 
-    def __init__(self, tickets: list, config: dict):
+    def __init__(self, tickets: list[dict], config: dict) -> None:
+        """Index only fields the reviewer needs. Mark duplicate references as ambiguous."""
         self.service = config["servicePrefix"].upper()
         order = config["orderPrefix"].upper()
         if not self.service.isalpha() or not order.isalpha() or self.service == order:
             raise ValueError("Service and order prefixes must be distinct letters.")
         self.pattern = re.compile(rf"\b({self.service}|{order})[ -]*(\d[\w-]*)", re.I)
-        self.records = {}
-        self.widths = set()
+        self.records: dict[str, dict | None] = {}
+        self.widths: set[int] = set()
         for row in tickets:
             match = self.pattern.fullmatch(row["ticket"].strip())
             if not match or match[1].upper() != self.service or not match[2].isdigit():
@@ -51,11 +57,17 @@ class TicketIndex:
             self.records[ref] = None if ref in self.records else record
 
     def redact(self, text: str) -> str:
+        """Preserve the distinction between a service ticket and a sales order."""
         return self.pattern.sub(
             lambda m: "[ticket]" if m[1].upper() == self.service else "[order]", text
         )
 
-    def lookup(self, text: str):
+    def lookup(self, text: str) -> tuple[str | None, str | None, dict | None, str]:
+        """Return the service ID, order ID, unique ticket and lookup outcome.
+
+        Repeating one reference is fine. Multiple distinct references, partial
+        IDs and duplicate export rows never supply facts for a reply.
+        """
         refs = set()
         order = None
         for prefix, suffix in self.pattern.findall(text.upper()):

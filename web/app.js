@@ -1,14 +1,18 @@
+/**
+ * Browser-only review queue. The server supplies an immutable report.
+ * Decisions stay in this browser and are included alongside suggestions on export.
+ */
 const paths = {
   shield: 'M12 3 4 6v6q0 6 8 10 8-4 8-10V6z M8.5 12l2.5 2.5 5-5',
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21',
   filter: 'M3 7h5m4 0h9M3 17h9m4 0h5M8 5h4v4H8zM12 15h4v4h-4z',
   all: 'M3 14 6 5h12l3 9v5H3zM3 14h5l1.5 2h5l1.5-2h5',
-  escalate: 'M10.2 4.7a2.1 2.1 0 0 1 3.6 0l8 13.4q1 2.2-1.7 2.2H3.9q-2.7 0-1.7-2.2zM12 9v4.5m0 3.5h.01',
+  escalate:
+    'M10.2 4.7a2.1 2.1 0 0 1 3.6 0l8 13.4q1 2.2-1.7 2.2H3.9q-2.7 0-1.7-2.2zM12 9v4.5m0 3.5h.01',
   manual: 'M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM5 20a7 6 0 0 1 14 0',
   draft: 'M3 21h5L21 8l-5-5L3 16zM13 6l5 5',
   other: 'M4 5h10v10H4zM10 19h10V9M7 10h4',
-  close: 'M6 6l12 12M6 18 18 6',
   check: 'm4 12 5 5L20 6',
   left: 'm15 6-6 6 6 6',
   right: 'm9 6 6 6-6 6',
@@ -17,8 +21,10 @@ const paths = {
   ticket: 'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 8v1m0 3v1m0 3v1',
   undo: 'M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2',
 };
-const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+const icon = (name) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 const $ = (selector) => document.querySelector(selector);
+// Treat email content, model text and human corrections as untrusted markup.
 const escape = (value) =>
   String(value)
     .replaceAll('&', '&amp;')
@@ -33,7 +39,7 @@ const labels = {
   other: 'Other',
 };
 const badges = { escalate: 'Escalate', manual: 'Manual', draft: 'Draft', other: 'Other' };
-const badge = (route,priority) =>
+const badge = (route, priority) =>
   `<span class="badge ${route}">${icon(route)}${badges[route]}${priority === 'urgent' ? ' now' : ''}</span>`;
 
 // The display mode must not change the storage key for an identical report.
@@ -51,14 +57,19 @@ const date = (stamp, zone = timeZone) =>
     month: 'short',
     year: 'numeric',
   });
-const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(report)));
+const hash = await crypto.subtle.digest(
+  'SHA-256',
+  new TextEncoder().encode(JSON.stringify(report)),
+);
 const storageKey = 'inbox-reviews:' + Array.from(new Uint8Array(hash)).join('-');
+// Key by report content and case ID so another run cannot inherit unrelated edits.
 let reviews = new Map(JSON.parse(localStorage.getItem(storageKey) || '[]'));
 let filter = 'all',
   selected = cases[0]?.id,
   editing = false,
   toastTimer;
 const routeFor = (c) => reviews.get(c.id)?.route ?? c.route;
+/** Apply the selected route, completion state and search to the current work list. */
 const visible = () => {
   const q = $('#search').value.trim().toLowerCase();
   const state = $('#status').value;
@@ -66,7 +77,14 @@ const visible = () => {
     (c) =>
       (filter === 'all' || routeFor(c) === filter) &&
       (state === 'all' || reviews.has(c.id) === (state === 'done')) &&
-      [c.ref, c.order, c.topic, c.owner, ...c.messages.flatMap((m) => [m.subject, m.body, m.id])]
+      [
+        c.ref,
+        c.order,
+        c.topic,
+        c.owner,
+        reviews.get(c.id)?.owner,
+        ...c.messages.flatMap((m) => [m.subject, m.body, m.id]),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -79,6 +97,7 @@ function toast(message) {
   toastTimer = setTimeout(() => ($('#toast').textContent = ''), 3500);
 }
 
+/** Commit the view change only after local storage succeeds. A null decision reopens the case. */
 function save(id, decision) {
   const next = new Map(reviews);
   if (decision) next.set(id, decision);
@@ -95,6 +114,7 @@ function save(id, decision) {
   render();
 }
 
+/** Keep the original subject visible while showing the most recent contact time. */
 function row(c) {
   const message = c.messages.at(-1);
   const count = c.messages.length;
@@ -102,14 +122,14 @@ function row(c) {
     <span class="line"><strong>${escape(c.messages[0].subject)}</strong>
     ${count > 1 ? `<small>${count}</small>` : ''}
     <time>${time(message.received)}</time></span>
-    <span class="line">${badge(routeFor(c),c.priority)}<span class="topic">${escape(c.topic)}</span>
+    <span class="line">${badge(routeFor(c), c.priority)}<span class="topic">${escape(c.topic)}</span>
     ${reviews.has(c.id) ? '<span class="done" title="Reviewed">' + icon('check') + ' Reviewed</span>' : ''}</span>
   </button>`;
 }
 
 function schedule(ticket) {
   if (ticket.validSchedule) {
-    // A visit date represents a local calendar day, not a UTC timestamp.
+    // Preserve the recorded calendar date across browser time zones.
     return `<span>${date(ticket.visit_date, 'UTC')} · ${escape(ticket.slot)} ${escape(zoneLabel)}</span>`;
   }
   return ticket.status === 'scheduled' || ticket.visit_date || ticket.slot
@@ -117,10 +137,11 @@ function schedule(ticket) {
     : '';
 }
 
+/** Distinguish a unique ticket match, an unavailable order and a missing record. */
 function evidence(c) {
   const ticket = c.ticket;
   if (!ticket && !c.ref && !c.order) return '';
-  const status = ticket?.status.replaceAll('_', ' ');
+  const status = ticket?.status?.replaceAll('_', ' ') || 'Status unavailable';
   return `<div class="ticket">
     ${icon('ticket')}<b>${escape(c.ref || c.order)}</b>
     ${
@@ -134,12 +155,16 @@ function evidence(c) {
     }</div>`;
 }
 
+/** Offer draft editing only when the server released a draft for this case. */
 function reviewForm(c, previous) {
   const routes = Object.keys(badges).filter((r) => r !== 'draft' || c.draft);
   return `<form id="correction">
     <div class="fields">
       <label>Route<select name="route">${routes
-        .map((r) => `<option value="${r}" ${r === routeFor(c) ? 'selected' : ''}>${labels[r]}</option>`)
+        .map(
+          (r) =>
+            `<option value="${r}" ${r === routeFor(c) ? 'selected' : ''}>${labels[r]}</option>`,
+        )
         .join('')}</select></label>
       <label>Owner<input name="owner" required maxlength="70" value="${escape(previous?.owner ?? c.owner)}"></label>
     </div>
@@ -150,6 +175,7 @@ function reviewForm(c, previous) {
   </form>`;
 }
 
+/** Show the original recommendation together with any reviewer correction. */
 function detail(c, position, length) {
   const reviewed = reviews.get(c.id);
   const route = routeFor(c);
@@ -158,7 +184,7 @@ function detail(c, position, length) {
   $('#detail').innerHTML = `
     <div class="toolbar">
       <button class="mobile" id="back">${icon('left')}Cases</button>
-      ${badge(route,c.priority)}
+      ${badge(route, c.priority)}
       <span class="counter">${position + 1} of ${length}</span>
       <button id="prev" aria-label="Previous case" ${position === 0 ? 'disabled' : ''}>${icon('left')}</button>
       <button id="next" aria-label="Next case" ${position === length - 1 ? 'disabled' : ''}>${icon('right')}</button>
@@ -179,7 +205,7 @@ function detail(c, position, length) {
       ${c.blockedReason ? '<p class="warning"><strong>Draft withheld</strong> · ' + escape(c.blockedReason) + '</p>' : ''}
       <article class="${c.route}">
         <h3>${icon(c.route)}${escape(c.topic)} <span>${icon('manual')}${reviewed ? 'Suggested · ' : ''}${escape(c.owner)}</span></h3>
-        ${c.draft ? '' : '<p>' + escape(c.reason) + '</p><h4>Next step</h4>'}
+        <p>${escape(c.reason)}</p><h4>Next step</h4>
         <p>${escape(c.action)}</p>
       </article>
       ${!editing && draft ? `<div class="reply"><h3>${icon('draft')}Reply draft</h3><p>${escape(draft)}</p></div>` : ''}
@@ -205,6 +231,11 @@ function detail(c, position, length) {
     </footer>`
     }`;
 
+  bindCaseActions(c, position, reviewed);
+}
+
+/** Bind only the controls in the current view. Editing never changes the original case. */
+function bindCaseActions(c, position, reviewed) {
   $('#back').onclick = () => document.body.classList.remove('show-detail');
   $('#prev').onclick = () => select(visible()[position - 1].id);
   $('#next').onclick = () => select(visible()[position + 1].id);
@@ -225,7 +256,8 @@ function detail(c, position, length) {
       const { route, owner, note, draft } = Object.fromEntries(new FormData(form));
       if (!owner.trim() || (route === 'draft' && !draft.trim()))
         return toast('Check the owner and draft.');
-      if (route !== c.route && !note.trim()) return toast('Add a note explaining the route change.');
+      if (route !== c.route && !note.trim())
+        return toast('Add a note explaining the route change.');
       save(c.id, {
         route,
         owner: owner.trim(),
@@ -239,11 +271,16 @@ function detail(c, position, length) {
       editing = true;
       render();
     };
-    if (reviewed) $('#reopen').onclick = () => save(c.id, null);
-    else $('#review').onclick = () => save(c.id, { route, owner: c.owner, draft: c.draft, note: '' });
+    if (reviewed) {
+      $('#reopen').onclick = () => save(c.id, null);
+    } else {
+      const { route, owner, draft } = c;
+      $('#review').onclick = () => save(c.id, { route, owner, draft, note: '' });
+    }
   }
 }
 
+/** Open a case and keep the corresponding list row in view when navigating. */
 function select(id) {
   selected = id;
   editing = false;
@@ -253,6 +290,7 @@ function select(id) {
   $('#list [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
 }
 
+/** Recompute counts and selection after a filter, navigation or review change. */
 function render() {
   const done = reviews.size;
   $('#progress').innerHTML =
@@ -275,6 +313,7 @@ function render() {
   }
 }
 
+/** Return to the first matching case when the user changes a filter. */
 function reset() {
   editing = false;
   selected = null;
@@ -300,7 +339,9 @@ $('#list').onclick = (event) => {
 };
 $('#search').oninput = reset;
 $('#status').onchange = reset;
-$('#export').onclick = () => {
+
+/** Download both decisions so the team can audit changes without overwriting the report. */
+function exportReviews() {
   const output = cases.map((c) => ({ ...c, review: reviews.get(c.id) ?? null }));
   const url = URL.createObjectURL(
     new Blob([JSON.stringify({ ...report, cases: output }, null, 2)], { type: 'application/json' }),
@@ -314,5 +355,6 @@ $('#export').onclick = () => {
   link.download = (slug || 'inbox') + '-reviews.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+}
+$('#export').onclick = exportReviews;
 render();

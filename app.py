@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent
 SNAPSHOT = ROOT / "output/queue.json"
 
 
-def arguments(argv=None):
+def arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI options and reject live input or output paths in demo mode."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--demo", action="store_true", help="View the saved report without inference")
@@ -28,7 +29,8 @@ def arguments(argv=None):
     return args
 
 
-def read_json(path):
+def read_json(path: Path) -> dict:
+    """Read a UTF-8 JSON object or exit without quoting potentially sensitive content."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
@@ -38,7 +40,12 @@ def read_json(path):
         raise SystemExit(f"Cannot read a UTF-8 JSON object from {path}.") from exc
 
 
-def load_report(args):
+def load_report(args: argparse.Namespace) -> dict:
+    """Return a marked copy of the saved demo or run and save a fresh model review.
+
+    Custom inputs and configurations default to a separate local output directory
+    so experimenting with another inbox leaves the sample report intact.
+    """
     if args.demo:
         report = read_json(SNAPSHOT)
         report["savedRun"] = True
@@ -67,7 +74,11 @@ def load_report(args):
     return report
 
 
-def serve(report, port):
+def serve(report: dict, port: int) -> None:
+    """Serve the in-memory report and review UI on loopback until interrupted.
+
+    Pass port zero to let the operating system choose an available port.
+    """
     web = ROOT / "web"
     assets = {
         "/": ("text/html", (web / "index.html").read_bytes()),
@@ -77,7 +88,10 @@ def serve(report, port):
     }
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        """Expose a fixed list of read-only assets for this report."""
+
+        def do_GET(self) -> None:
+            """Serve only the listed assets, keeping source data and configuration private."""
             if self.path not in assets:
                 self.send_error(404)
                 return
@@ -99,12 +113,13 @@ def serve(report, port):
         server.serve_forever()
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int | None:
+    """Print a review summary and start the local server unless running with --build."""
     args = arguments(argv)
     try:
         report = load_report(args)
         print(
-            f"{'Saved run · ' if args.demo else ''}{report['source']} | "
+            f"{'Saved run | ' if args.demo else ''}{report['source']} | "
             f"{report['messageCount']} messages | {len(report['cases'])} cases"
         )
         if not args.build:

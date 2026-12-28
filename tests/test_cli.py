@@ -1,3 +1,5 @@
+"""Check the saved output against the inbox and protect local files during CLI runs."""
+
 import io
 import unittest
 from contextlib import redirect_stderr

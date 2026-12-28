@@ -16,19 +16,32 @@ SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # Never forward the authorization header or customer data to a redirect target.
+    """Keep credentials and case data on the original API endpoint."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+        """Decline redirects so the original request stays on the configured host."""
         return None
 
 
 class Reviewer:
-    def __init__(self, config: dict):
+    """Select the API when a key is present, otherwise use the signed-in CLI.
+
+    A failed request never triggers a second submission through another provider.
+    """
+
+    def __init__(self, config: dict) -> None:
+        """Record the selected model and team names without making a network call."""
         self.model = config["model"]
         self.teams = config["teams"]
         self._key = os.getenv("OPENAI_API_KEY", "").strip()
         self.source = self.model + (" via OpenAI API" if self._key else " via Codex")
 
     def review(self, cases: list[dict]) -> list[dict]:
+        """Submit one masked batch and decode the model's proposed reviews.
+
+        Triage prepares the input and checks case keys, decisions and ticket facts
+        before any proposal reaches the queue.
+        """
         payload = json.dumps({"teams": self.teams, "cases": cases}, ensure_ascii=False)
         text = self._responses(payload) if self._key else self._codex(payload)
         try:
@@ -40,6 +53,7 @@ class Reviewer:
         return rows
 
     def _responses(self, payload: str) -> str:
+        """Extract a single completed answer without exposing upstream error bodies."""
         body = {
             "model": self.model,
             "instructions": PROMPT,
@@ -87,7 +101,7 @@ class Reviewer:
         raise RuntimeError("OpenAI returned no complete structured answer.")
 
     def _codex(self, payload: str) -> str:
-        # Keep message text off the command line and project files out of the working directory.
+        """Pass mail via stdin and run Codex in an empty temporary directory."""
         command = [
             "codex",
             "exec",

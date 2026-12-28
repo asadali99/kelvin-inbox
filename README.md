@@ -2,7 +2,7 @@
 
 Kelvin wants automatic replies by Monday. I’d start with a queue that shows the original messages, the matching ticket and a suggested next step. **24 emails became 21 cases and 8 draft replies.** A person decides what to send. The app cannot send mail or change a booking.
 
-[Client note](CLIENT-NOTE.md) · [All 24 results](output/queue.json) · [34-second walkthrough](output/walkthrough.webm) · [Original sample](data/client-inbox.json)
+[Client note](CLIENT-NOTE.md) · [All 24 results](output/queue.json) · [35-second walkthrough](output/walkthrough.webm) · [Original sample](data/client-inbox.json)
 
 ## Try the saved review
 
@@ -37,11 +37,17 @@ A fresh run uses **GPT-6 Luna** through the OpenAI Responses API if `OPENAI_API_
 
 ## How the decisions work
 
-1. Python [looks up exact ticket references](src/tickets.py) and [groups related mail](src/triage.py) in time order. Three earlier messages link to a later one. Each input ID appears once in `cases[].messages`, with its disposition and `reviewWith` ID.
+1. Python [looks up exact ticket references](src/tickets.py) and [groups related mail](src/triage.py) in time order. Only a unique match can link messages. Missing or duplicated ticket records stay separate. Each input ID appears once in `cases[].messages`, with its disposition and `reviewWith` ID.
 2. [Luna](src/model.py) reads masked subjects and bodies, lookup results, service status and relative visit timing. It [chooses priority, route and owner](src/review-prompt.txt), explains its decision and writes the draft in the customer’s language when appropriate.
 3. Python matches the returned case keys and fills in booking facts from the export. It withholds unsupported drafts, including those with invented numbers or missing fields. It can’t verify every sentence. I checked all six scheduled drafts against the exported dates and slots. Neither pending case claimed a visit date.
 
 **Use fictional data only.** The sample’s contact numbers, identity number and references are masked before inference. Masking can miss personal data, and this pilot batches unrelated cases in one model request. The full ticket export stays local.
+
+### Where to start in the code
+
+[app.py](app.py) handles files and the local server. Follow `load_report()` into [`triage()`](src/triage.py) to see the review pipeline. Its `ReviewProvider` interface lets the [offline tests](tests/test_triage.py) exercise the same checks as the live model.
+
+Each request contains up to 25 cases. [The response schema](src/review.schema.json) defines the fields. `validate_reviews()` matches answers by case key, so a reordered response is safe. A missing or repeated key stops the run before saving. When only a draft fails a booking check, `assemble()` keeps the case for manual review and records why. The [browser](web/app.js) keeps human edits separate from the original suggestions.
 
 ## What I’d change first
 
