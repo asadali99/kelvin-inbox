@@ -1,0 +1,63 @@
+{
+  "model": "gpt-6-luna",
+  "source": "Codex model run (no API key used)",
+  "results": [
+    {
+      "messages": [
+        "m04"
+      ],
+      "label": "waiting",
+      "preview": "Namaste,\n\nAapko intezaar karna pada, iske liye maaf kijiye. 11 Dec, 07:00 IST ke update ke mutabik, SR-40130 ke liye abhi technician assign nahi hua hai. Visit ka time abhi tay nahi hua hai.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m05"
+      ],
+      "label": "plain",
+      "preview": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40087 is scheduled for 12 December 2026 between 14:00 and 17:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m09"
+      ],
+      "label": "plain",
+      "preview": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40155 is scheduled for 15 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m10"
+      ],
+      "label": "plain",
+      "preview": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, SR-40102 is waiting for a part. There is no visit date on record yet.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m12",
+        "m22"
+      ],
+      "label": "time_off",
+      "preview": "Hello,\n\nWe understand you need to plan time off work. According to our records as of 11 Dec, 07:00 IST, your visit for SR-40099 is scheduled for 12 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m17"
+      ],
+      "label": "plain",
+      "preview": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40144 is scheduled for 12 December 2026 between 14:00 and 17:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m19"
+      ],
+      "label": "plain",
+      "preview": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40118 is scheduled for 13 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances"
+    },
+    {
+      "messages": [
+        "m24"
+      ],
+      "label": "plain",
+      "preview": "Namaste,\n\n11 Dec, 07:00 IST ke update ke mutabik, SR-40133 ke liye visit 14 December 2026 ko 14:00 se 17:00 IST ke beech scheduled hai. Yeh time slot hai, exact arrival time nahi.\n\nKelvin Home Appliances"
+    }
+  ]
+}

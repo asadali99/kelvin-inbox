@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/run.js --serve",
     "build": "node src/run.js",
+    "luna": "node src/try-luna.js",
     "test": "node --test"
   }
 }

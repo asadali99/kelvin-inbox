@@ -1,6 +1,6 @@
 # Kelvin inbox review
 
-A local review queue for the three people handling support at Kelvin Home Appliances. It reads a day of email and a field-service export, flags cases needing attention and prepares a single reply draft for each eligible case. There is no send button, mailbox connection or model call.
+A local review queue for the three people handling support at Kelvin Home Appliances. It reads a day of email and a field-service export, flags cases needing attention and prepares a single reply draft for each eligible case. The queue runs offline. There is no send button or mailbox connection.
 
 [Client note](CLIENT-NOTE.md) · [35-second screen recording](output/walkthrough.webm) · [Results for all 24 messages](output/queue.json) · [Fictional input](data/client-inbox.json)
 
@@ -40,6 +40,16 @@ In the JSON, each message has an initial route, a disposition and a `reviewWith`
 - [Triage](src/triage.js) orders messages, groups complete references and keeps the most cautious route. A later status question cannot erase a cancellation or incident. Matching a ticket suggests a link only. The sample has no sender or thread IDs.
 - A small vocabulary limits drafts to familiar status requests. Templates quote the snapshot time and an absolute visit window, or state that assignment or a part is pending. Hinglish cues select a Roman Hindi template. No refund ledger, attachments or cancellation API were supplied.
 - [Tests](test/triage.test.js) cover the full sample and variations including a hazard with a valid ticket, changed message order, ambiguous references, bad slots and mixed requests. These checks measure behavior on known examples. Keyword rules can miss hazards and the masking patterns do not cover every form of personal data. Use fictional data only.
+
+## Optional experiment with GPT-6 Luna
+
+Would a model make these replies more useful? I tried [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) through Codex on the eight routine cases. [See all eight previews](output/luna-trial.json). Six stayed the same. Luna picked an apology for the wait in m04 and acknowledged the need to plan leave in m12/m22. Those two cues are also easy to detect locally, so I kept the model out of the default workflow.
+
+The [experiment](src/luna.js) sends only the nine eligible subject/body pairs in one request, with ticket numbers replaced by `[ticket]`. It excludes the other 15 messages and every ticket record. Luna selects one label per case. Local code supplies the wording and ticket facts. A `review` label withholds the preview. This is a test on fictional data, and masking alone is insufficient for a real inbox.
+
+To repeat via the OpenAI Responses API, run `npm run luna` in an environment with `OPENAI_API_KEY`. For a [Codex Cloud network secret](https://learn.chatgpt.com/docs/environments/cloud-environments), the environment must request that key and allow `api.openai.com`. Use Node 24.14+ for the [HTTPS proxy](https://nodejs.org/api/http.html#httpsetglobalproxyfromenvproxyenv). The command writes previews and reported token counts to the ignored file `output/luna-live.json` on success. Missing credentials or invalid output stop the trial. Neither path changes the queue.
+
+At [standard short-context rates](https://developers.openai.com/api/docs/pricing), a hypothetical batch of 1,000 input and 100 output tokens would cost $0.00015 ($0.10 and $0.50 per million, respectively). This is a planning estimate. The recorded Codex run used no API key.
 
 ## At 1,800 emails a week
 
