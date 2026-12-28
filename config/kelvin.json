@@ -1,0 +1,13 @@
+{
+  "brand": "Kelvin",
+  "signature": "Kelvin Home Appliances",
+  "timeZone": "Asia/Kolkata",
+  "zoneLabel": "IST",
+  "servicePrefix": "SR",
+  "orderPrefix": "KH",
+  "model": "gpt-6-luna",
+  "teams": [
+    "Service desk", "Dispatch", "Safety lead", "Privacy lead",
+    "Service manager", "Returns team", "Accounts payable", "Office admin"
+  ]
+}

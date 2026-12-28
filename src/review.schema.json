@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reviews"],
+  "properties": {
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "route", "priority", "owner", "topic", "reason", "action", "draft"],
+        "properties": {
+          "key": { "type": "string" },
+          "route": { "type": "string", "enum": ["escalate", "manual", "draft", "other"] },
+          "priority": { "type": "string", "enum": ["urgent", "normal"] },
+          "owner": { "type": "string" },
+          "topic": { "type": "string" },
+          "reason": { "type": "string" },
+          "action": { "type": "string" },
+          "draft": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

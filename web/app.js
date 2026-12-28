@@ -25,10 +25,6 @@ const escape = (value) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-const format = (stamp, options) =>
-  new Date(stamp).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', ...options });
-const time = (stamp) => format(stamp, { hour: '2-digit', minute: '2-digit' });
-const date = (stamp) => format(stamp, { day: 'numeric', month: 'short', year: 'numeric' });
 const labels = {
   all: 'All cases',
   escalate: 'Escalations',
@@ -37,25 +33,39 @@ const labels = {
   other: 'Other',
 };
 const badges = { escalate: 'Escalate', manual: 'Manual', draft: 'Draft', other: 'Other' };
-const badge = (route) => `<span class="badge ${route}">${icon(route)}${badges[route]}</span>`;
+const badge = (route,priority) =>
+  `<span class="badge ${route}">${icon(route)}${badges[route]}${priority === 'urgent' ? ' now' : ''}</span>`;
 
-const report = await fetch('/queue.json').then((r) => r.json());
-const { cases, exportedAt, messageCount } = report;
+// The display mode must not change the storage key for an identical report.
+const { savedRun, ...report } = await fetch('/queue.json').then((r) => r.json());
+const { brand, cases, exportedAt, messageCount, timeZone, zoneLabel } = report;
+document.title = `Inbox review · ${brand}`;
+$('#monogram').textContent = Array.from(brand)[0].toUpperCase();
+$('#brand').textContent = brand;
+const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
+const time = (stamp) => clock.format(new Date(stamp));
+const date = (stamp, zone = timeZone) =>
+  new Date(stamp).toLocaleDateString('en-GB', {
+    timeZone: zone,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(report)));
-const storageKey = 'kelvin:' + Array.from(new Uint8Array(hash)).join('-');
-let reviews = JSON.parse(localStorage.getItem(storageKey) || '{}');
+const storageKey = 'inbox-reviews:' + Array.from(new Uint8Array(hash)).join('-');
+let reviews = new Map(JSON.parse(localStorage.getItem(storageKey) || '[]'));
 let filter = 'all',
   selected = cases[0]?.id,
   editing = false,
   toastTimer;
-const routeFor = (c) => reviews[c.id]?.route ?? c.route;
+const routeFor = (c) => reviews.get(c.id)?.route ?? c.route;
 const visible = () => {
   const q = $('#search').value.trim().toLowerCase();
   const state = $('#status').value;
   return cases.filter(
     (c) =>
       (filter === 'all' || routeFor(c) === filter) &&
-      (state === 'all' || Boolean(reviews[c.id]) === (state === 'done')) &&
+      (state === 'all' || reviews.has(c.id) === (state === 'done')) &&
       [c.ref, c.order, c.topic, c.owner, ...c.messages.flatMap((m) => [m.subject, m.body, m.id])]
         .join(' ')
         .toLowerCase()
@@ -70,11 +80,11 @@ function toast(message) {
 }
 
 function save(id, decision) {
-  const next = { ...reviews };
-  if (decision) next[id] = decision;
-  else delete next[id];
+  const next = new Map(reviews);
+  if (decision) next.set(id, decision);
+  else next.delete(id);
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    localStorage.setItem(storageKey, JSON.stringify([...next]));
   } catch {
     toast('Could not save. Check browser storage.');
     return;
@@ -92,9 +102,19 @@ function row(c) {
     <span class="line"><strong>${escape(c.messages[0].subject)}</strong>
     ${count > 1 ? `<small>${count}</small>` : ''}
     <time>${time(message.received)}</time></span>
-    <span class="line">${badge(routeFor(c))}<span class="topic">${escape(c.topic)}</span>
-    ${reviews[c.id] ? '<span class="done" title="Reviewed">' + icon('check') + ' Reviewed</span>' : ''}</span>
+    <span class="line">${badge(routeFor(c),c.priority)}<span class="topic">${escape(c.topic)}</span>
+    ${reviews.has(c.id) ? '<span class="done" title="Reviewed">' + icon('check') + ' Reviewed</span>' : ''}</span>
   </button>`;
+}
+
+function schedule(ticket) {
+  if (ticket.validSchedule) {
+    // A visit date represents a local calendar day, not a UTC timestamp.
+    return `<span>${date(ticket.visit_date, 'UTC')} · ${escape(ticket.slot)} ${escape(zoneLabel)}</span>`;
+  }
+  return ticket.status === 'scheduled' || ticket.visit_date || ticket.slot
+    ? '<span>Check schedule</span>'
+    : '';
 }
 
 function evidence(c) {
@@ -105,9 +125,9 @@ function evidence(c) {
     ${icon('ticket')}<b>${escape(c.ref || c.order)}</b>
     ${
       ticket
-        ? `<span>${escape(ticket.product)}</span><span>${escape(status)}</span>
-    ${ticket.visit_date ? '<span>' + date(ticket.visit_date) + ' · ' + escape(ticket.slot) + ' IST</span>' : ''}
-    <small>Exported ${time(exportedAt)} IST</small>`
+        ? `${ticket.product ? '<span>' + escape(ticket.product) + '</span>' : ''}<span>${escape(status)}</span>
+    ${schedule(ticket)}
+    <small>Exported ${time(exportedAt)} ${escape(zoneLabel)}</small>`
         : c.order
           ? 'Order data unavailable'
           : 'No unique match'
@@ -131,14 +151,14 @@ function reviewForm(c, previous) {
 }
 
 function detail(c, position, length) {
-  const reviewed = reviews[c.id];
+  const reviewed = reviews.get(c.id);
   const route = routeFor(c);
   const grouped = c.messages.length > 1;
   const draft = reviewed ? reviewed.draft : c.draft;
   $('#detail').innerHTML = `
     <div class="toolbar">
       <button class="mobile" id="back">${icon('left')}Cases</button>
-      ${badge(route)}
+      ${badge(route,c.priority)}
       <span class="counter">${position + 1} of ${length}</span>
       <button id="prev" aria-label="Previous case" ${position === 0 ? 'disabled' : ''}>${icon('left')}</button>
       <button id="next" aria-label="Next case" ${position === length - 1 ? 'disabled' : ''}>${icon('right')}</button>
@@ -150,12 +170,13 @@ function detail(c, position, length) {
         .map(
           (m, index) => `<div class="message">
         ${index > 0 ? '<strong>' + escape(m.subject) + '</strong>' : ''}
-        <div class="meta">${icon('mail')}${escape(m.id.toUpperCase())} <span>·</span> ${date(m.received)} <span>·</span> ${time(m.received)} IST</div>
+        <div class="meta">${icon('mail')}${escape(m.id)} <span>·</span> ${date(m.received)} <span>·</span> ${time(m.received)} ${escape(zoneLabel)}</div>
         <p>${escape(m.body)}</p>
       </div>`,
         )
         .join('')}
       ${evidence(c)}
+      ${c.blockedReason ? '<p class="warning"><strong>Draft withheld</strong> · ' + escape(c.blockedReason) + '</p>' : ''}
       <article class="${c.route}">
         <h3>${icon(c.route)}${escape(c.topic)} <span>${icon('manual')}${reviewed ? 'Suggested · ' : ''}${escape(c.owner)}</span></h3>
         ${c.draft ? '' : '<p>' + escape(c.reason) + '</p><h4>Next step</h4>'}
@@ -233,9 +254,9 @@ function select(id) {
 }
 
 function render() {
-  const done = Object.keys(reviews).length;
+  const done = reviews.size;
   $('#progress').innerHTML =
-    `<div><b>${done} of ${cases.length}</b> reviewed</div><progress value="${done}" max="${cases.length}"></progress>`;
+    `<div><b>${done} of ${cases.length}</b> reviewed</div><progress value="${done}" max="${cases.length || 1}"></progress>`;
   $('#filters').innerHTML = Object.entries(labels)
     .map(
       ([key, label]) =>
@@ -264,7 +285,8 @@ function reset() {
 
 document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
 $('#summary').innerHTML =
-  `${icon('calendar')}${date(exportedAt)} <span>·</span> ${messageCount} messages <span>·</span> ${cases.length} cases`;
+  `${icon('calendar')}${date(exportedAt)} <span>·</span> ${messageCount} message${messageCount === 1 ? '' : 's'} <span>·</span> ${cases.length} case${cases.length === 1 ? '' : 's'}
+  <span class="source">${savedRun ? 'Saved run · ' : ''}${escape(report.source)}</span>`;
 $('#filters').onclick = (event) => {
   const button = event.target.closest('button');
   if (button) {
@@ -279,13 +301,17 @@ $('#list').onclick = (event) => {
 $('#search').oninput = reset;
 $('#status').onchange = reset;
 $('#export').onclick = () => {
-  const output = cases.map((c) => ({ ...c, review: reviews[c.id] || null }));
+  const output = cases.map((c) => ({ ...c, review: reviews.get(c.id) ?? null }));
   const url = URL.createObjectURL(
     new Blob([JSON.stringify({ ...report, cases: output }, null, 2)], { type: 'application/json' }),
   );
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'kelvin-reviews.json';
+  const slug = brand
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '');
+  link.download = (slug || 'inbox') + '-reviews.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

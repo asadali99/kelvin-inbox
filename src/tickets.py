@@ -1,0 +1,75 @@
+"""Local evidence processing. These functions do not classify customer intent."""
+
+from datetime import date
+import re
+
+
+def mask(text: str) -> str:
+    """Best-effort removal of identity numbers, phone numbers and email addresses."""
+    text = re.sub(r"\b\d{4}[- ]?\d{4}[- ]?\d{4}\b", "[ID removed]", text)
+    text = re.sub(
+        r"(?:\+?\d{1,3}[ .-]?)?(?:\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}|\d{5}[ -]?\d{5})\b",
+        "[phone removed]",
+        text,
+    )
+    return re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "[email removed]", text)
+
+
+def valid_schedule(ticket: dict) -> bool:
+    day, slot = ticket.get("visit_date"), ticket.get("slot")
+    if not isinstance(day, str) or not isinstance(slot, str):
+        return False
+    try:
+        if date.fromisoformat(day).isoformat() != day:
+            return False
+    except ValueError:
+        return False
+    clock = r"(?:[01]\d|2[0-3]):[0-5]\d"
+    return bool(re.fullmatch(f"{clock}-{clock}", slot)) and slot[:5] < slot[6:]
+
+
+class TicketIndex:
+    """Match the entire reference. Observed widths help diagnose typos, never complete them."""
+
+    def __init__(self, tickets: list, config: dict):
+        self.service = config["servicePrefix"].upper()
+        order = config["orderPrefix"].upper()
+        if not self.service.isalpha() or not order.isalpha() or self.service == order:
+            raise ValueError("Service and order prefixes must be distinct letters.")
+        self.pattern = re.compile(rf"\b({self.service}|{order})[ -]*(\d[\w-]*)", re.I)
+        self.records = {}
+        self.widths = set()
+        for row in tickets:
+            match = self.pattern.fullmatch(row["ticket"].strip())
+            if not match or match[1].upper() != self.service or not match[2].isdigit():
+                raise ValueError("Invalid ticket format. Check the configured service prefix.")
+            ref = f"{self.service}-{match[2]}"
+            self.widths.add(len(ref))
+            # Don't copy unrelated fields from the export into the browser.
+            record = {k: row.get(k) for k in ("product", "status", "visit_date", "slot")}
+            record.update(ticket=ref, validSchedule=valid_schedule(record))
+            self.records[ref] = None if ref in self.records else record
+
+    def redact(self, text: str) -> str:
+        return self.pattern.sub(
+            lambda m: "[ticket]" if m[1].upper() == self.service else "[order]", text
+        )
+
+    def lookup(self, text: str):
+        refs = set()
+        order = None
+        for prefix, suffix in self.pattern.findall(text.upper()):
+            if prefix == self.service:
+                refs.add(suffix)
+            else:
+                order = f"{prefix}-{suffix}"
+        if len(refs) != 1:
+            return None, order, None, "multiple references" if refs else "no service reference"
+        suffix = refs.pop()
+        ref = f"{self.service}-{suffix}"
+        if not suffix.isdigit() or (self.widths and len(ref) not in self.widths):
+            return None, order, None, "unexpected format or length"
+        if ref not in self.records:
+            return ref, order, None, "absent from export"
+        ticket = self.records[ref]
+        return ref, order, ticket, "unique" if ticket else "duplicate records"

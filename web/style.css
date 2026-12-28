@@ -115,9 +115,18 @@ header {
   gap: 22px;
 }
 .brand {
+  min-width: 0;
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -1px;
+}
+.brand svg {
+  flex: none;
+}
+#brand {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .workspace {
   color: #556178;
@@ -151,6 +160,14 @@ h1 {
   font-size: 13px;
   gap: 9px;
   margin-top: 9px;
+}
+#summary {
+  flex-wrap: wrap;
+}
+.source {
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+  overflow-wrap: anywhere;
 }
 .progress {
   font-size: 13px;
@@ -581,6 +598,11 @@ form textarea {
     font-size: 12px;
     gap: 4px;
   }
+  .source {
+    flex-basis: 100%;
+    border: none;
+    padding: 0;
+  }
   .progress {
     font-size: 11px;
   }
@@ -594,7 +616,7 @@ form textarea {
   .panels {
     display: flex;
     margin: 13px 0;
-    height: calc(100dvh - 213px);
+    height: calc(100dvh - 233px);
     min-height: 395px;
   }
   section {
