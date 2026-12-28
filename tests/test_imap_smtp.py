@@ -1,15 +1,18 @@
 """Contract tests with in-memory IMAP and SMTP peers only."""
 
+import io
+import json
 import ssl
 import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import app
-from src.imap_smtp import ImapSmtpConnector
+from src.imap_smtp import MAX_MESSAGE_BYTES, ImapSmtpConnector
 
 
 PASS = "mx.example; dkim=pass;\r\n dmarc=pass (p=reject) header.from=customer.example"
@@ -50,10 +53,36 @@ class ConnectorTests(unittest.TestCase):
 
     def uid(self, command, uid, spec):
         if command == "SEARCH":
-            self.assertEqual((uid, spec), (None, "UNSEEN"))
+            self.assertEqual((uid, spec), (None, "UNSEEN UNANSWERED"))
             return "OK", [b" ".join(self.rows)]
-        self.assertEqual((command, spec), ("FETCH", "(INTERNALDATE BODY.PEEK[])"))
-        return "OK", [(b'1 (INTERNALDATE "22-Apr-2027 08:30:00 +0530"', self.rows[uid]), b")"]
+        self.assertEqual(command, "FETCH")
+        self.assertEqual(spec, f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)")
+        raw = self.rows[uid][: MAX_MESSAGE_BYTES + 1]
+        return "OK", [(b'1 (INTERNALDATE "22-Apr-2027 08:30:00 +0530"', raw), b")"]
+
+    def test_oversized_and_broken_messages_are_isolated_without_returning_partial_text(self):
+        connector = ImapSmtpConnector.from_config(self.settings)
+        self.rows[b"32"] = incoming() + b"private content" + b"x" * MAX_MESSAGE_BYTES
+        self.rows[
+            b"33"
+        ] = b'Content-Type: multipart/mixed; boundary="missing"\r\n\r\nprivate content'
+        rows = connector.fetch()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(sum(not m.auto_reply_blocked for m in rows), 1)
+        self.assertNotIn("private content", repr(rows))
+        for mail in rows:
+            if mail.auto_reply_blocked:
+                self.assertFalse(mail.sender or mail.message_id or mail.sender_authenticated)
+                with self.assertRaises(ValueError):
+                    connector.reply(mail, "Do not send.")
+        self.secure.assert_not_called()
+        self.assertEqual(connector.fetch(), rows)
+
+    def test_complete_message_at_size_limit_is_not_truncated(self):
+        self.rows[b"31"] = incoming().ljust(MAX_MESSAGE_BYTES, b" ")
+        (mail,) = ImapSmtpConnector.from_config(self.settings).fetch()
+        self.assertFalse(mail.auto_reply_blocked)
+        self.assertTrue(mail.sender_authenticated)
 
     def test_placeholder_settings_rejected_before_connecting(self):
         for field, value in [
@@ -70,8 +99,12 @@ class ConnectorTests(unittest.TestCase):
         """Connect the real parser, delivery policy and journal to simulated network peers."""
         settings = app.read_json(app.ROOT / "config/kelvin.json")
         trusted = "mx.mock.internal"
-        settings["live"] = dict(self.settings, authServer=trusted, autoReply=True)
-        settings["mailbox"]["ticketsFile"] = "tickets.csv"
+        settings["live"] = dict(
+            self.settings,
+            authServer=trusted,
+            autoReply=True,
+            ticketApiUrl="https://tickets.mock.internal/v1/tickets",
+        )
         auth = PASS.replace("mx.example", trusted)
         self.rows = {
             str(i).encode(): incoming(auth, sender, f"<{i}@customer.example>").replace(
@@ -86,15 +119,30 @@ class ConnectorTests(unittest.TestCase):
             TemporaryDirectory() as directory,
             patch.object(app, "ROOT", Path(directory)),
             patch("app.print"),
+            patch.dict("os.environ", {"TICKET_API_TOKEN": "simulated"}),
+            patch("src.ticket_api.build_opener") as opener,
             patch("src.worker.datetime") as clock,
             patch("src.model.Reviewer.review") as review,
         ):
             clock.now.return_value = datetime(2027, 4, 22, 3, 5, tzinfo=timezone.utc)
-            (app.ROOT / "tickets.csv").write_text(
-                "exported_at,ticket,status,visit_date,slot,verified_email\n"
-                "2027-04-22T08:29:00+05:30,SR-71234,scheduled,2027-04-23,12:00-14:00,buyer@customer.example\n",
-                encoding="utf-8",
-            )
+
+            def lookup(request, timeout):
+                self.assertEqual(request.full_url, settings["live"]["ticketApiUrl"] + "/SR-71234")
+                payload = dict(
+                    ticket="SR-71234",
+                    status="scheduled",
+                    slot="12:00-14:00",
+                    visit_date="2027-04-23",
+                    verified_email="buyer@customer.example",
+                    as_of="2027-04-22T08:29:00+05:30",
+                )
+                response = io.BytesIO(json.dumps(payload).encode())
+                response.status = 200
+                response.headers = Message()
+                response.headers["Content-Type"] = "application/json"
+                return response
+
+            opener.return_value.open.side_effect = lookup
 
             def proposal(cases):
                 return [
@@ -115,6 +163,7 @@ class ConnectorTests(unittest.TestCase):
                 result = app.mailbox_poll(settings, "live")()
                 self.assertCountEqual([c["delivery"] for c in result["cases"]], ["held", "sent"])
             self.assertEqual(review.call_count, 2)
+            self.assertEqual(opener.return_value.open.call_count, 3)
             smtp.send_message.assert_called_once()
             args, kwargs = smtp.send_message.call_args
             self.assertEqual(kwargs["to_addrs"], ["buyer@customer.example"])

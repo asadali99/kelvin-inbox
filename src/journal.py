@@ -90,7 +90,15 @@ class Journal:
         ).fetchone()
         return row is not None
 
-    def finish(self, ids: list[str], state: str, receipt: str = "", *, reason: str = "") -> None:
+    def finish(
+        self,
+        ids: list[str],
+        state: str,
+        receipt: str = "",
+        *,
+        reason: str = "",
+        withdraw: bool = False,
+    ) -> None:
         """Finalize a pending group in claim order, optionally recording a safe UI reason."""
         if not ids or state not in {"sent", "held", "uncertain", "preview"}:
             raise ValueError("Expected a nonempty delivery group and a valid final state.")
@@ -102,7 +110,7 @@ class Journal:
             )
             if changed.rowcount != len(ids):
                 raise ValueError("Every message in the group must be pending.")
-            if reason:
+            if reason or withdraw:
                 key = (self.account, ids[-1])
                 (payload,) = self._db.execute(
                     "SELECT payload FROM deliveries WHERE account=? AND message_id=?", key
@@ -110,6 +118,16 @@ class Journal:
                 if payload is not None:
                     case = json.loads(payload)
                     case["deliveryReason"] = reason
+                    if withdraw:
+                        # Do not leave a stale reply available for copying after a failed refresh.
+                        case.update(
+                            modelRoute=case["route"],
+                            route="manual",
+                            draft=None,
+                            ticket=None,
+                            action="Verify the latest conversation and booking.",
+                        )
+                        case["messages"][-1]["disposition"] = "manual"
                     self._db.execute(
                         "UPDATE deliveries SET payload=? WHERE account=? AND message_id=?",
                         (json.dumps(case, ensure_ascii=False), *key),

@@ -8,7 +8,7 @@ I ran all **24 emails** through the pilot. Grouping messages that quoted the sam
 
 Agents can check the service record, change the assignment and edit the reply. One customer wrote three times after taking the day off. The 7 a.m. export showed a 10 a.m. to 1 p.m. appointment. Only dispatch could confirm where the technician was.
 
-I tested reading new mail and replying in the original thread in a local mailbox. I’d limit automatic replies to routine questions about future appointments where the sender checks pass and the registered address and booking match.
+I tested two people asking about the same future appointment using a simulated booking service. Only the registered address received a reply in the local test mailbox. The other request went to an agent without revealing the booking. I’d keep any future automatic replies within that narrow scope.
 
 The brief mentions Thursday, but the messages are dated Friday, 11 December. The open-ticket export also includes two closed jobs with fresh complaints. Before launch, please confirm the intended date and which records the team should use.
 

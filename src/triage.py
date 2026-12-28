@@ -11,7 +11,7 @@ from typing import Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .model import SCHEMA
-from .tickets import TicketIndex, mask
+from .tickets import ReferenceParser, TicketIndex, mask, timestamp
 
 # Bound each model request while keeping all messages about a ticket together.
 BATCH_SIZE = 25
@@ -47,14 +47,25 @@ class Case:
     current: bool = True
     days_to_visit: int | None = None
 
-    def model_input(self, index: TicketIndex) -> dict:
+    def add(self, message: dict, received: datetime, as_of: datetime) -> None:
+        """Append in time order and calculate timing from the latest email's service day."""
+        self.current = self.current and received.date() == as_of.date()
+        masked = {key: mask(message[key]) for key in ("subject", "body")}
+        self.sensitive = self.sensitive or any(masked[key] != message[key] for key in masked)
+        self.messages.append({"id": message["id"], "received": message["received"], **masked})
+        if self.ticket and self.ticket["validSchedule"]:
+            visit = date.fromisoformat(self.ticket["visit_date"])
+            self.days_to_visit = (visit - received.date()).days
+
+    def model_input(self, parser: ReferenceParser) -> dict:
         """Allow only masked text, lookup evidence, status and relative timing."""
         return {
             "key": self.key,
             "messages": [
-                {name: index.redact(m[name]) for name in ("subject", "body")} for m in self.messages
+                {name: parser.redact(m[name]) for name in ("subject", "body")}
+                for m in self.messages
             ],
-            "sameDayExport": self.current,
+            "sameDayRecord": self.current,
             "serviceLookup": self.match,
             "orderReference": bool(self.order),
             "ticket": {
@@ -64,17 +75,6 @@ class Case:
             if self.ticket
             else None,
         }
-
-
-def timestamp(value: str) -> datetime:
-    """Parse an offset-aware timestamp so the host's local zone cannot change a date."""
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is not None:
-            return parsed
-    except (ValueError, AttributeError):
-        pass
-    raise ValueError("Expected a timestamp with a time zone.")
 
 
 def service_time(stamp: datetime, config: dict) -> datetime:
@@ -89,14 +89,8 @@ def service_time(stamp: datetime, config: dict) -> datetime:
     return stamp.astimezone(zone)
 
 
-def group_mail(
-    inbox: list[dict], index: TicketIndex, exported: datetime, *, connected: bool = False
-) -> list[Case]:
-    """Sort by receipt time and group messages only on a unique ticket match.
-
-    The sample lacks sender and thread identifiers. Connected messages must
-    also share both identifiers. Neither identifier goes into the report.
-    """
+def group_mail(inbox: list[dict], index: TicketIndex, exported: datetime) -> list[Case]:
+    """Group the sender-less local sample by unique record, never by partial references."""
     groups, seen, ordered = {}, set(), []
     for message in inbox:
         if (
@@ -116,27 +110,14 @@ def group_mail(
         subject, body = email["subject"], email["body"]
         ref, order, ticket, match = index.lookup(subject + "\n" + body)
         # Two people can quote the same missing or duplicated reference.
-        group = ("message", message_id)
-        if ticket is not None:
-            if not connected:
-                group = ("ticket", ref)
-            elif email.get("sender") and email.get("thread_id"):
-                group = ("thread", email["sender"], email["thread_id"], ref)
+        group = ("ticket", ref) if ticket is not None else ("message", message_id)
         if group not in groups:
             groups[group] = Case(f"q{len(groups)+1}", ref, order, ticket, match)
         case = groups[group]
         case.order = case.order or order
-        # A live ticket refresh may come after receipt. Historical replay must
-        # never use future evidence to simulate an earlier decision.
-        same_day = exported.date() == received.date()
-        case.current = case.current and same_day and (connected or exported <= received)
-        masked = {"subject": mask(subject), "body": mask(body)}
-        case.sensitive = case.sensitive or masked["subject"] != subject or masked["body"] != body
-        case.messages.append({"id": message_id, "received": email["received"], **masked})
-        if ticket and ticket["validSchedule"]:
-            # The latest email determines what "tomorrow" means for this case.
-            visit = date.fromisoformat(ticket["visit_date"])
-            case.days_to_visit = (visit - received.date()).days
+        # Historical replay must never use a booking learned after receipt.
+        case.current = case.current and exported <= received
+        case.add(email, received, exported)
     return list(groups.values())
 
 
@@ -183,7 +164,7 @@ def ground_draft(
     if not ticket or case.order:
         return None, "There is no unique service record for this request."
     if not case.current:
-        return None, "The export must precede the email on the same local day."
+        return None, "No current service record for the message date."
 
     zone = config["zoneLabel"]
     fields = {
@@ -245,37 +226,32 @@ def assemble(case: Case, row: dict, exported: datetime, config: dict) -> dict:
     }
 
 
-def triage(data: dict, config: dict, reviewer: ReviewProvider) -> dict:
-    """Adapt the supplied combined JSON export to the same pipeline as mailbox traffic."""
-    return review_mail(data["inbox"], data["open_tickets_export"], config, reviewer)
-
-
-def review_mail(
-    inbox: list[dict],
-    snapshot: dict,
+def review_batch(
+    batch: list[Case],
+    parser: ReferenceParser,
+    as_of: datetime,
     config: dict,
     reviewer: ReviewProvider,
-    *,
-    connected: bool = False,
-) -> dict:
-    """Process mail and service evidence from independent sources, urgent items first.
+) -> list[dict]:
+    """Review a sample batch or one mailbox conversation through the same checks."""
+    rows = reviewer.review([case.model_input(parser) for case in batch])
+    by_key = validate_reviews(rows, batch, config["teams"])
+    return [assemble(case, by_key[case.key], as_of, config) for case in batch]
 
-    Keep connected conversations in separate model calls. The fictional
-    sample can be batched. No provider metadata enters the model payload.
-    """
+
+def triage(data: dict, config: dict, reviewer: ReviewProvider) -> dict:
+    """Replay the supplied JSON against the service export bundled with it."""
+    inbox, snapshot = data["inbox"], data["open_tickets_export"]
     if not isinstance(inbox, list) or not isinstance(snapshot["tickets"], list):
         raise ValueError("Expected inbox and open_tickets_export.tickets arrays.")
     exported = service_time(timestamp(snapshot["exported_at"]), config)
 
     index = TicketIndex(snapshot["tickets"], config)
-    groups = group_mail(inbox, index, exported, connected=connected)
-    batch_size = 1 if connected else BATCH_SIZE
+    groups = group_mail(inbox, index, exported)
     cases = []
-    for start in range(0, len(groups), batch_size):
-        batch = groups[start : start + batch_size]
-        rows = reviewer.review([case.model_input(index) for case in batch])
-        by_key = validate_reviews(rows, batch, config["teams"])
-        cases.extend(assemble(case, by_key[case.key], exported, config) for case in batch)
+    for start in range(0, len(groups), BATCH_SIZE):
+        batch = groups[start : start + BATCH_SIZE]
+        cases.extend(review_batch(batch, index, exported, config, reviewer))
 
     cases.sort(key=lambda c: (c["priority"] != "urgent", ROUTE_ORDER.index(c["route"])))
     return {

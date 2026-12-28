@@ -11,12 +11,18 @@ import smtplib
 import ssl
 from dataclasses import dataclass, field, replace
 from datetime import timezone
-from email.parser import BytesHeaderParser
+from email import policy
+from email.errors import MessageError
+from email.message import Message
+from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from os import getenv
 
-from .mail import Mail, build_reply, parse_mail
+from .mail import Mail, build_reply, check_threads, parse_mail
+
+
+MAX_MESSAGE_BYTES = 256 * 1024  # Includes headers and attachments.
 
 
 def _required(name: str) -> str:
@@ -41,12 +47,12 @@ def _host(settings: dict, name: str) -> str:
     return host
 
 
-def _authenticated(raw: bytes, sender: str, trusted: str) -> bool:
+def _authenticated(headers: Message, sender: str, trusted: str) -> bool:
     """Check only the top receiver's unambiguous DMARC result for the From domain."""
     domain = sender.rpartition("@")[2].lower()
     if not trusted or not sender or not domain:
         return False
-    header = BytesHeaderParser().parsebytes(raw).get("Authentication-Results", "")
+    header = headers.get("Authentication-Results", "")
     value = str(header).lower()
     # Reject complex quoting and nested comments rather than risk misreading a delimiter.
     value = re.sub(r"\([^()]*\)", " ", value)
@@ -125,7 +131,9 @@ class ImapSmtpConnector:
 
     def _read(self, client: imaplib.IMAP4_SSL, uid: bytes, token: bytes) -> Mail:
         """Use server receipt time and keep MIME content separate from routing metadata."""
-        data = _ok(client.uid("FETCH", uid, "(INTERNALDATE BODY.PEEK[])"))
+        # One extra byte distinguishes a complete message at the limit from a truncated one.
+        spec = f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)"
+        data = _ok(client.uid("FETCH", uid, spec))
         metadata, raw = next(part for part in data if isinstance(part, tuple))
         stamp = re.search(rb'INTERNALDATE "([^"]+)"', metadata, re.I)
         if not stamp:
@@ -133,11 +141,35 @@ class ImapSmtpConnector:
         received = parsedate_to_datetime(stamp[1].decode("ascii"))
         if received.tzinfo is None:
             raise ValueError("Missing IMAP receipt offset.")
-        mail = parse_mail(
-            raw,
-            uid=sha256(token).hexdigest(),
-            received=received.astimezone(timezone.utc).isoformat(),
-        )
+        local_id = sha256(token).hexdigest()
+        stamp_utc = received.astimezone(timezone.utc).isoformat()
+
+        def hold(reason: str) -> Mail:
+            # Keep the queue item without exposing a partial or malformed body or headers.
+            return Mail(
+                local_id, stamp_utc, "Manual message review", reason, "", local_id, "", True
+            )
+
+        if len(raw) > MAX_MESSAGE_BYTES:
+            return hold("Message exceeds the size limit. Review the original in the mailbox.")
+        try:
+            # Check MIME structure strictly before extracting text with the normal mail parser.
+            headers = BytesParser(policy=policy.compat32.clone(raise_on_defect=True)).parsebytes(
+                raw
+            )
+            mail = parse_mail(raw, uid=local_id, received=stamp_utc)
+            authenticated = _authenticated(headers, mail.sender, self.auth_server)
+        except (
+            MessageError,
+            ValueError,
+            TypeError,
+            LookupError,
+            RecursionError,
+            AttributeError,
+            OverflowError,
+            AssertionError,
+        ):
+            return hold("Unable to parse the message. Review the original in the mailbox.")
         # A valid RFC Message-ID survives copies and changes to the server's UID namespace.
         mid = sha256(mail.message_id.encode()).hexdigest() if mail.message_id else mail.id
         own = mail.sender.casefold() in {self.address.casefold(), self.user.casefold()}
@@ -145,11 +177,11 @@ class ImapSmtpConnector:
             mail,
             id=mid,
             auto_reply_blocked=mail.auto_reply_blocked or own,
-            sender_authenticated=not own and _authenticated(raw, mail.sender, self.auth_server),
+            sender_authenticated=not own and authenticated,
         )
 
     def fetch(self) -> list[Mail]:
-        """Read every unseen UID, caching only those still unseen between polls.
+        """Read unseen, unanswered mail and cache only candidates still eligible.
 
         Return retryable candidates even on cache hits. The delivery journal owns
         durable deduplication, including after a process restart.
@@ -165,7 +197,7 @@ class ImapSmtpConnector:
                 validity = client.response("UIDVALIDITY")[1][0]
                 if not validity or not validity.isdigit():
                     raise ValueError("Missing UIDVALIDITY.")
-                unseen = _ok(client.uid("SEARCH", None, "UNSEEN"))[0].split()
+                unseen = _ok(client.uid("SEARCH", None, "UNSEEN UNANSWERED"))[0].split()
                 for uid in reversed(unseen):
                     token = validity + b":" + uid
                     current[token] = self._cache.get(token) or self._read(client, uid, token)
@@ -174,7 +206,7 @@ class ImapSmtpConnector:
                 "Unable to read IMAP mail. Check access and mailbox settings."
             ) from None
         self._cache = current
-        return list({mail.id: mail for mail in current.values()}.values())
+        return check_threads(list({mail.id: mail for mail in current.values()}.values()))
 
     def reply(self, mail: Mail, text: str) -> str:
         """Send once to the original sender. A failed attempt must be reconciled by the caller."""

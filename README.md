@@ -39,32 +39,47 @@ The checked-in config selects `local`. Fresh reviews use **GPT-6 Luna** through 
 
 Change `mode` in [config/kelvin.json](config/kelvin.json), or override it for one run with `--mode`. Run `python app.py` in any mode. The dashboard runs on loopback.
 
-| Mode | Reads | Delivery |
-| --- | --- | --- |
-| `local` | Fictional inbox and tickets from `local.input` | Review only |
-| `sandbox` | Standard email files in `private/mailbox/inbox/` | Eligible replies go to `private/mailbox/outbox/` as threaded `.eml` files. No SMTP. |
-| `live` | Unread messages over IMAP, without marking them read | Preview by default. Set `live.autoReply` to `true` to enable eligible SMTP replies. |
+| Mode | Inbox | Tickets | Delivery |
+| --- | --- | --- | --- |
+| `local` | Supplied JSON | Export in the same JSON | Review only |
+| `sandbox` | Fictional `.eml` messages | Local HTTP service | Threaded `.eml` files in a local outbox |
+| `live` | Unread, unanswered IMAP messages | Read-only HTTPS API | Preview by default. SMTP requires `live.autoReply: true`. |
 
-Mailbox modes poll every `mailbox.pollSeconds` seconds. Add `--once` to process one poll and exit. `--demo` always bypasses connectors and the model. To exercise the full sandbox with generated mail, service records and a simulated model, run `python -m unittest tests.test_worker -v`.
+### Try the connectors
 
-### Independent ticket feed
-
-Mailbox modes take service evidence from `mailbox.ticketsFile`, a UTF-8 CSV. Paths are relative to the repository root unless absolute. The example below shows the column names. Replace the sample values with current test records. Give every row the same offset-aware export timestamp and leave unscheduled dates and slots blank.
-
-```csv
-exported_at,ticket,product,status,visit_date,slot,verified_email
-2026-12-11T07:00:00+05:30,SR-12345,Freezer,scheduled,2026-12-13,10:00-13:00,customer@example.invalid
+```sh
+python app.py --mode sandbox --once
 ```
 
-Use an address verified independently in the service system. Refresh this file from a trusted source. The supplied JSON has no verified addresses. In sandbox mode use fictional emails with From, Date and Message-ID headers. Sandbox simulates sender authentication, and a fresh model run still requires model access.
+This starts a [temporary HTTP service](src/sandbox.py) on loopback and generates two messages about the same future booking. It uses the configured model and simulates sender authentication. In my run the registered address got a reply in the local outbox. The other request went to review without booking details. The terminal prints the mailbox and report paths. No mail leaves the machine.
+
+Omit `--once` to open the dashboard and poll every `mailbox.pollSeconds` seconds. For your own fixtures set `mailbox.sandboxTicketApiUrl` to a service such as `http://127.0.0.1:8080/v1/tickets` and put fictional messages with From, Date and Message-ID headers in `<mailbox.sandboxDir>/inbox/`. Leave the URL null for the built-in example.
+
+### Proposed ticket API
+
+The [ticket connector](src/ticket_api.py) reads one ticket by exact reference. For example, `GET /v1/tickets/SR-12345` returns HTTP 200 with `application/json`. Only the reference goes to the service. The path and fields are placeholders until Kelvin confirms its API.
+
+```json
+{
+  "ticket": "SR-12345",
+  "status": "scheduled",
+  "product": "Freezer",
+  "visit_date": "2026-12-13",
+  "slot": "10:00-13:00",
+  "verified_email": "customer@example.invalid",
+  "as_of": "2026-12-11T07:00:00+05:30"
+}
+```
+
+`as_of` is when the service checked the record, with a UTC offset. The example dates illustrate the format. Return current readings, use null dates and slots for unscheduled visits, and return a null `verified_email` if the customer has no independently verified address. Only `product` is optional. A 404 means no record. Timeouts, invalid responses, stale readings and mismatched owners also withhold the booking and block delivery. There is no file fallback.
 
 ### Live setup
 
-1. Copy the config into the ignored `private/` directory. Set `mode` to `live`. Set `live.imapHost`, `smtpHost`, `folder` and `authServer` for a dedicated test mailbox. The example hosts cannot connect. The adapter supports IMAP over TLS, SMTP over TLS on port 465 and STARTTLS on 587.
-2. Supply `MAIL_USER` and `MAIL_PASSWORD` through the environment. Use `MAIL_FROM` if the sending address differs from the login. This adapter requires a provider that permits password or app-password access. Never commit credentials.
+1. Copy [the config](config/kelvin.json) to the ignored path `private/kelvin.json`. Set `mode` to `live`. Replace `live.ticketApiUrl` with the HTTPS base URL ending at the tickets collection. Configure `live.imapHost`, `smtpHost`, `folder` and `authServer` for a dedicated test mailbox. The app rejects the example endpoints.
+2. Supply `TICKET_API_TOKEN` (read-only bearer token), `MAIL_USER` and `MAIL_PASSWORD` through the environment. Use `MAIL_FROM` if the sending address differs from the login. The mailbox must support password or app-password access, IMAP over TLS and SMTP over TLS on 465 or STARTTLS on 587. Never commit credentials.
 3. Run `python app.py --config private/kelvin.json --once` with `autoReply` off first. The terminal prints the queue location. Omit `--once` for polling and the dashboard. Previously previewed messages stay unsent when delivery is enabled.
 
-**Automatic delivery** requires a normal-priority model draft, a unique future booking, an exact registered address match and a trusted receiving server’s matching DMARC pass. Both the message and export must be recent (60 minutes by default). The worker rereads the booking before sending. Attachments, automated mail, ambiguous recipients, stale evidence and follow-ups to a previously handled thread require review.
+**Automatic delivery** requires a normal-priority model draft, a future appointment, an exact registered address match and a trusted receiving server’s matching DMARC pass. Messages and service readings must be from today and recent (60 minutes by default). Immediately before replying, the worker checks the booking and owner again, then checks that the same conversation is still unread and unanswered. Attachments, automated mail and follow-ups to a previously handled thread require review. For broken MIME or mail larger than 256 KiB including attachments, open the original in the mailbox.
 
 The receiving server must strip forged [Authentication-Results headers](https://www.rfc-editor.org/rfc/rfc8601.html#section-5) and put its own result first. DMARC authenticates the domain. It cannot prove who controls an individual account. Keep sending disabled unless the mailbox administrator confirms this setup and the team has validated the pilot.
 
@@ -72,21 +87,21 @@ The [delivery journal](src/journal.py) under `output/local/` records each claim 
 
 ## How the decisions work
 
-1. Python [looks up exact ticket references](src/tickets.py) and [groups related mail](src/triage.py) in time order. Only a unique match can link messages. Missing or duplicated ticket records stay separate. Each input ID appears once in `cases[].messages`, with its disposition and `reviewWith` ID.
+1. Python [extracts exact references](src/tickets.py). The local sample has no sender addresses, so it groups messages by unique ticket match. The mailbox worker groups by sender and email thread before looking up a booking. Each ID appears once in `cases[].messages`, with its disposition and `reviewWith` ID.
 2. [Luna](src/model.py) reads masked subjects and bodies, lookup results, service status and relative visit timing. It [chooses priority, route and owner](src/review-prompt.txt), explains its decision and writes the draft in the customer’s language when appropriate.
-3. Python matches the returned case keys and fills in booking facts from the export. It withholds unsupported drafts, including those with invented numbers or missing fields. It can’t verify every sentence. I checked all six scheduled drafts against the exported dates and slots. Neither pending case claimed a visit date.
+3. Python matches the returned case keys and fills in booking facts from the source record. It withholds drafts with invented numbers or missing fields. It can’t verify every sentence. In the saved run I checked all six scheduled drafts against the exported dates and slots. Neither pending case claimed a visit date.
 
-**Use fictional data for evaluation.** The sample’s contact numbers, identity number and references are masked before inference. Masking can miss personal data. Only the fictional replay batches unrelated cases. Mailbox mode isolates each conversation. The full ticket export stays local.
+**Use fictional data for evaluation.** The sample’s contact numbers, identity number and references are masked before inference. Masking can miss personal data. Only the fictional replay batches unrelated cases. Mailbox mode isolates each conversation. The registered address stays out of the model input and review queue.
 
 ### Where to start in the code
 
-[app.py](app.py) chooses the input mode. The [mail parser](src/mail.py) and [IMAP/SMTP adapter](src/imap_smtp.py) supply messages to the [mailbox worker](src/worker.py). Both the JSON adapter and worker call [`review_mail()`](src/triage.py). Its `ReviewProvider` interface lets [offline tests](tests/test_triage.py) exercise the same safeguards as the live model.
+[app.py](app.py) chooses the input mode. The [mailbox worker](src/worker.py) coordinates independent [mail](src/imap_smtp.py) and [ticket](src/ticket_api.py) connectors. Both the local replay and worker call [`review_batch()`](src/triage.py). The `ReviewProvider` interface lets [offline tests](tests/test_triage.py) exercise the same safeguards as the live model.
 
 Local replay batches up to 25 cases per request. [The response schema](src/review.schema.json) defines the fields. `validate_reviews()` matches answers by case key, so a reordered response is safe. A missing or repeated key stops the run before saving. When only a draft fails a booking check, `assemble()` keeps the case for manual review and records why. The [browser](web/app.js) keeps human edits separate from the original suggestions.
 
 ## What I’d change first
 
-Replace the service CSV with a direct read-only lookup that checks ownership and booking changes at delivery time. I’d also validate sender verification and threading against the client’s actual mail provider.
+I’d run the pilot in preview against Kelvin’s test systems and compare every proposed reply with an agent’s decision. The ticket read, mailbox check and SMTP send are separate operations. A change can still arrive between them. Before enabling delivery I’d ask whether the provider can reserve a conversation and reject a reply against an outdated booking version.
 
 At 1,800 emails a week, two minutes of review per email would take **20 hours per agent per week** across three agents. I’d add a shared queue with restricted access, retention controls and acknowledgement of urgent cases. During the pilot I’d measure handling time, corrections, missed escalations and incorrect disclosures.
 

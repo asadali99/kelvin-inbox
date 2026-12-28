@@ -90,7 +90,7 @@ class TriageTests(unittest.TestCase):
         result = triage(dataset(follow_up, INQUIRY), CONFIG, reviewer)
         [submitted] = reviewer.seen
         self.assertEqual(submitted["ticket"]["daysFromLatestEmailToVisit"], 1)
-        self.assertFalse(submitted["sameDayExport"])
+        self.assertFalse(submitted["sameDayRecord"])
         self.assertIsNone(result["cases"][0]["draft"])
 
     def test_reviewer_receives_masked_text_and_its_manual_decision_is_used(self):

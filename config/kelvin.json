@@ -4,13 +4,15 @@
     "input": "data/client-inbox.json"
   },
   "mailbox": {
-    "ticketsFile": "private/tickets.csv",
     "sandboxDir": "private/mailbox",
+    "sandboxTicketApiUrl": null,
+    "ticketTimeoutSeconds": 5,
     "maxAgeMinutes": 60,
     "pollSeconds": 60
   },
   "live": {
     "autoReply": false,
+    "ticketApiUrl": "https://tickets.example.com/v1/tickets",
     "imapHost": "imap.example.com",
     "imapPort": 993,
     "smtpHost": "smtp.example.com",

@@ -4,34 +4,38 @@ Mask contact details in both the UI and the model input. Replace service and
 order references only in the model input so staff can still find the record.
 """
 
-import csv
 import re
-from datetime import date
-from pathlib import Path
+from datetime import date, datetime
 
 
-def read_ticket_csv(path: Path) -> dict:
-    """Read one independent service export, including trusted owner addresses.
+def timestamp(value: str) -> datetime:
+    """Require an explicit UTC offset for all ticket and email timestamps."""
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed
+    raise ValueError("Expected a timestamp with a time zone.")
 
-    Require an explicit snapshot time. Copying an old file must not make it
-    look fresh. The verified_email column stays local to the delivery check.
-    """
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
-        required = {"exported_at", "ticket", "status", "visit_date", "slot", "verified_email"}
-        fields = reader.fieldnames or []
-        if not required.issubset(fields) or len(fields) != len(set(fields)):
-            raise ValueError("Missing or duplicate service columns.")
-        records = []
-        stamps = set()
-        for row in reader:
-            if None in row or None in row.values():
-                raise ValueError("Invalid service row.")
-            stamps.add(row.pop("exported_at").strip())
-            records.append({name: value.strip() or None for name, value in row.items()})
-    if len(stamps) != 1:
-        raise ValueError("Expected one nonempty service snapshot.")
-    return {"exported_at": stamps.pop(), "tickets": records}
+
+def checked_ticket(ref: str, data: dict) -> dict:
+    """Validate a single exact API match and discard unrelated provider fields."""
+    fields = ("ticket", "status", "visit_date", "slot", "verified_email", "as_of")
+    if (
+        not isinstance(data, dict)
+        or not all(key in data for key in fields)
+        or data["ticket"] != ref
+    ):
+        raise ValueError("Not a single matching ticket.")
+    timestamp(data["as_of"])
+    if not isinstance(data["status"], str) or not re.fullmatch(r"[a-z_]{1,64}", data["status"]):
+        raise ValueError("Missing or invalid ticket status.")
+    for field in ("product", "verified_email"):
+        if data.get(field) is not None and not isinstance(data[field], str):
+            raise ValueError("Invalid ticket field.")
+    if data["status"] == "scheduled" or data["visit_date"] is not None or data["slot"] is not None:
+        if not valid_schedule(data):
+            raise ValueError("Invalid service window.")
+    return {key: data.get(key) for key in (*fields, "product")}
 
 
 def mask(text: str) -> str:
@@ -59,35 +63,25 @@ def valid_schedule(ticket: dict) -> bool:
     return bool(re.fullmatch(f"{clock}-{clock}", slot)) and slot[:5] < slot[6:]
 
 
-class TicketIndex:
-    """Match the entire reference. Observed widths help diagnose typos, never complete them."""
+def booking_fields(row: dict) -> dict:
+    """Project only the fields that can appear in the queue, excluding ownership data."""
+    record = {key: row.get(key) for key in ("ticket", "product", "status", "visit_date", "slot")}
+    record["validSchedule"] = valid_schedule(record)
+    return record
 
-    def __init__(self, tickets: list[dict], config: dict) -> None:
-        """Index only fields the reviewer needs. Mark duplicate references as ambiguous."""
+
+class ReferenceParser:
+    """Extract and mask identifiers without requiring access to service records."""
+
+    def __init__(self, config: dict) -> None:
+        """Use the configured prefixes for both sample messages and mailbox traffic."""
         self.service = config["servicePrefix"].upper()
         order = config["orderPrefix"].upper()
-        if not self.service.isalpha() or not order.isalpha() or self.service == order:
+        if self.service == order or not all(
+            re.fullmatch("[A-Z]+", p) for p in (self.service, order)
+        ):
             raise ValueError("Service and order prefixes must be distinct letters.")
         self.pattern = re.compile(rf"\b({self.service}|{order})[ -]*(\d[\w-]*)", re.I)
-        self.records: dict[str, dict | None] = {}
-        self.owners: dict[str, str] = {}
-        self.widths: set[int] = set()
-        for row in tickets:
-            match = self.pattern.fullmatch(row["ticket"].strip())
-            if not match or match[1].upper() != self.service or not match[2].isdigit():
-                raise ValueError("Invalid ticket format. Check the configured service prefix.")
-            ref = f"{self.service}-{match[2]}"
-            self.widths.add(len(ref))
-            # Don't copy unrelated fields from the export into the browser.
-            record = {k: row.get(k) for k in ("product", "status", "visit_date", "slot")}
-            record.update(ticket=ref, validSchedule=valid_schedule(record))
-            self.records[ref] = None if ref in self.records else record
-            self.owners[ref] = row.get("verified_email") or ""
-
-    def confirms(self, record: dict, sender: str) -> bool:
-        """Match one unchanged booking and its registered address immediately before sending."""
-        ref = record["ticket"]
-        return bool(sender and self.records.get(ref) == record and self.owners.get(ref) == sender)
 
     def redact(self, text: str) -> str:
         """Preserve the distinction between a service ticket and a sales order."""
@@ -95,12 +89,8 @@ class TicketIndex:
             lambda m: "[ticket]" if m[1].upper() == self.service else "[order]", text
         )
 
-    def lookup(self, text: str) -> tuple[str | None, str | None, dict | None, str]:
-        """Return the service ID, order ID, unique ticket and lookup outcome.
-
-        Repeating one reference is fine. Multiple distinct references, partial
-        IDs and duplicate export rows never supply facts for a reply.
-        """
+    def references(self, text: str) -> tuple[str | None, str | None, str]:
+        """Extract one exact service reference or explain why a lookup is ambiguous."""
         refs = set()
         order = None
         for prefix, suffix in self.pattern.findall(text.upper()):
@@ -109,10 +99,42 @@ class TicketIndex:
             else:
                 order = f"{prefix}-{suffix}"
         if len(refs) != 1:
-            return None, order, None, "multiple references" if refs else "no service reference"
+            return None, order, "multiple references" if refs else "no service reference"
         suffix = refs.pop()
         ref = f"{self.service}-{suffix}"
-        if not suffix.isdigit() or (self.widths and len(ref) not in self.widths):
+        if not re.fullmatch(r"[0-9]{1,32}", suffix):
+            return None, order, "unexpected format or length"
+        return ref, order, "unique"
+
+
+class TicketIndex(ReferenceParser):
+    """Local replay only. Use the sample's observed widths to flag possible typos."""
+
+    def __init__(self, tickets: list[dict], config: dict) -> None:
+        """Index only fields the reviewer needs. Mark duplicate references as ambiguous."""
+        super().__init__(config)
+        self.records: dict[str, dict | None] = {}
+        self.widths: set[int] = set()
+        for row in tickets:
+            match = self.pattern.fullmatch(row["ticket"].strip())
+            if (
+                not match
+                or match[1].upper() != self.service
+                or not re.fullmatch(r"[0-9]{1,32}", match[2])
+            ):
+                raise ValueError("Invalid ticket format. Check the configured service prefix.")
+            ref = f"{self.service}-{match[2]}"
+            self.widths.add(len(ref))
+            self.records[ref] = (
+                None if ref in self.records else booking_fields(dict(row, ticket=ref))
+            )
+
+    def lookup(self, text: str) -> tuple[str | None, str | None, dict | None, str]:
+        """Look up an exact reference in the local sample, never completing a partial ID."""
+        ref, order, outcome = self.references(text)
+        if not ref:
+            return None, order, None, outcome
+        if self.widths and len(ref) not in self.widths:
             return None, order, None, "unexpected format or length"
         if ref not in self.records:
             return ref, order, None, "absent from export"

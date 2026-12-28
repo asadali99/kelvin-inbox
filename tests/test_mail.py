@@ -65,12 +65,33 @@ class MailTests(unittest.TestCase):
         self.assertEqual(mail.body, "Can you check the visit?")
         self.assertTrue(mail.auto_reply_blocked)
 
+    def test_unresolved_reply_parent_requires_review(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            inbox = root / "inbox"
+            inbox.mkdir()
+            follow_up = fixture()
+            follow_up.replace_header("Message-ID", "<next@example.test>")
+            follow_up["In-Reply-To"] = "<first@example.test>"
+            (inbox / "followup.eml").write_bytes(follow_up.as_bytes())
+            connector = LocalConnector(root)
+            [alone] = connector.fetch()
+            self.assertTrue(alone.auto_reply_blocked)
+            (inbox / "original.eml").write_bytes(fixture().as_bytes())
+            first, second = connector.fetch()
+            self.assertEqual(first.thread_id, second.thread_id)
+            self.assertFalse(first.auto_reply_blocked or second.auto_reply_blocked)
+
     def test_ambiguous_or_automated_mail_cannot_trigger_a_reply(self):
         raw = fixture().as_bytes()
         for candidate in (
             b"Auto-Submitted: auto-replied\n" + raw,
             b"Precedence: bulk\n" + raw,
             b"List-Id: <group.example.test>\n" + raw,
+            b"In-Reply-To: <first@example.test>\n" + raw,
+            b"In-Reply-To: <one@example.test> <two@example.test>\n" + raw,
+            b"References: <one@example.test>\nIn-Reply-To: <two@example.test>\n" + raw,
+            b"References: <one@example.test>\nReferences: <two@example.test>\n" + raw,
             b"Reply-To: someone@example.test\n" + raw,
             b"From: other@example.test\n" + raw,
             raw.replace(b"customer@example.test>", b"customer@example.test>, other@example.test"),

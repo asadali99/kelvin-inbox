@@ -145,6 +145,38 @@ class _MissingDate(ValueError):
     """A local file can supply an approximate receipt time for manual review."""
 
 
+def _thread_root(message: EmailMessage, mid: str) -> str | None:
+    """Return the root ID, or None for conflicting or malformed ancestry."""
+    refs = message.get_all("References", [])
+    parents = message.get_all("In-Reply-To", [])
+    if len(refs) > 1 or len(parents) > 1:
+        return None
+    chain = refs[0].split() if refs else []
+    if refs and (not chain or len(set(chain)) != len(chain) or mid in chain):
+        return None
+    if any(not _ID.fullmatch(ref) for ref in chain):
+        return None
+    if parents:
+        parent = parents[0].strip()
+        if not _ID.fullmatch(parent) or parent == mid or (chain and parent != chain[-1]):
+            return None
+        return chain[0] if chain else parent
+    return chain[0] if chain else mid
+
+
+def check_threads(messages: list[Mail]) -> list[Mail]:
+    """Hold replies whose original sender and root message cannot be verified in this poll."""
+    roots = {
+        (m.sender, m.id)
+        for m in messages
+        if m.id == m.thread_id and m.sender_authenticated and not m.auto_reply_blocked
+    }
+    return [
+        m if (m.sender, m.thread_id) in roots else replace(m, auto_reply_blocked=True)
+        for m in messages
+    ]
+
+
 def parse_mail(
     raw: bytes, *, uid: str, received: str | None = None, thread_id: str | None = None
 ) -> Mail:
@@ -162,15 +194,14 @@ def parse_mail(
     mid = str(ids[0]).strip() if len(ids) == 1 and not ids[0].defects else ""
     if not _ID.fullmatch(mid):
         mid = ""
+    root = _thread_root(message, mid)
     if not thread_id:
-        root = _ID.search(message.get("References", "")) or _ID.search(
-            message.get("In-Reply-To", "")
-        )
-        thread_id = sha256((root[0] if root else mid or uid).encode()).hexdigest()
+        thread_id = sha256((root or mid or uid).encode()).hexdigest()
     body, blocked = _body(message)
     blocked = (
         blocked
         or not mid
+        or root is None
         or not sender
         or _automated(message)
         or any(
@@ -240,7 +271,7 @@ class LocalConnector:
             if mail.message_id:
                 uid = sha256(mail.message_id.encode()).hexdigest()
             unique.setdefault(uid, replace(mail, id=uid, sender_authenticated=True))
-        return list(unique.values())
+        return check_threads(list(unique.values()))
 
     def reply(self, mail: Mail, text: str) -> str:
         """Write one new .eml per inbound Message-ID. Never send over the network."""

@@ -13,6 +13,14 @@ import app
 
 
 class CliTests(unittest.TestCase):
+    @patch("app.ThreadingHTTPServer", side_effect=OSError("Port in use"))
+    @patch("app.mailbox_poll")
+    def test_port_error_prevents_live_poll_and_delivery(self, factory, server):
+        with self.assertRaises(SystemExit):
+            app.main(["--mode", "live"])
+        server.assert_called_once()
+        factory.return_value.assert_not_called()
+
     @patch("app.mailbox_poll")
     def test_live_config_uses_only_the_connector_and_local_override_never_polls(self, factory):
         with TemporaryDirectory() as temp:

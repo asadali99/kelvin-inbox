@@ -47,7 +47,10 @@ class ProviderTests(unittest.TestCase):
     @patch("src.model.subprocess.run")
     def test_codex_uses_stdin_in_an_isolated_directory(self, run, opener, getenv):
         run.return_value.stdout = ANSWER
-        self.assertEqual(Reviewer(CONFIG).review(CASES), REVIEWS)
+        with patch.dict(
+            "os.environ", {"TICKET_API_TOKEN": "test-only", "MAIL_PASSWORD": "test-only"}
+        ):
+            self.assertEqual(Reviewer(CONFIG).review(CASES), REVIEWS)
         opener.assert_not_called()
         args, options = run.call_args
         self.assertEqual(args[0][:2], ["codex", "exec"])
@@ -55,6 +58,8 @@ class ProviderTests(unittest.TestCase):
         self.assertNotIn(text, " ".join(args[0]))
         self.assertIn(text, options["input"])
         self.assertIn("cwd", options)
+        self.assertNotIn("TICKET_API_TOKEN", options["env"])
+        self.assertNotIn("MAIL_PASSWORD", options["env"])
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
 
     @patch("src.model.os.getenv", return_value="test-only")

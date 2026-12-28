@@ -5,7 +5,9 @@ import json
 import os
 import sqlite3
 import sys
+from collections import Counter
 from collections.abc import Callable
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -95,24 +97,25 @@ def save_report(report: dict, output: Path) -> None:
 
 
 def mailbox_poll(config: dict, mode: str) -> Callable[[], dict]:
-    """Wire the selected transport to the independent service feed and review model."""
+    """Wire the selected mail transport to the ticket API and review model."""
     from src.mail import LocalConnector
     from src.model import Reviewer
-    from src.tickets import read_ticket_csv
+    from src.ticket_api import TicketAPI
     from src.worker import MailboxWorker
 
     settings = config["mailbox"]
-    tickets = ROOT / settings["ticketsFile"]
     age = settings["maxAgeMinutes"]
     if isinstance(age, bool) or not isinstance(age, int) or age <= 0:
         raise SystemExit("Set a positive mailbox.maxAgeMinutes in the configuration.")
     if mode == "sandbox":
         connector = LocalConnector(ROOT / settings["sandboxDir"])
         auto_reply = True  # The only destination is a local outbox.
+        endpoint = settings["sandboxTicketApiUrl"]
     elif mode == "live":
         from src.imap_smtp import ImapSmtpConnector
 
         live = config["live"]
+        endpoint = live["ticketApiUrl"]
         auto_reply = live.get("autoReply") is True
         try:
             connector = ImapSmtpConnector.from_config(live)
@@ -120,12 +123,16 @@ def mailbox_poll(config: dict, mode: str) -> Callable[[], dict]:
             raise SystemExit(str(error)) from None
     else:
         raise ValueError("Unknown mailbox mode.")
-    if not tickets.is_file():
-        raise SystemExit("Set mailbox.ticketsFile to the service CSV before polling.")
+    try:
+        tickets = TicketAPI(
+            endpoint, sandbox=mode == "sandbox", timeout=settings["ticketTimeoutSeconds"]
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     folder = ROOT / "output/local" / mode / connector.account
     worker = MailboxWorker(
         connector,
-        lambda: read_ticket_csv(tickets),
+        tickets,
         Reviewer(config),
         config,
         folder / "delivery.sqlite",
@@ -143,19 +150,34 @@ def mailbox_poll(config: dict, mode: str) -> Callable[[], dict]:
     return poll
 
 
-def serve(
-    report: dict, port: int, poll: Callable[[], dict] | None = None, interval: int = 0
-) -> None:
+def print_summary(report: dict) -> None:
+    """Report counts without exposing message or ticket details."""
+    print(
+        f"{'Saved run | ' if report.get('savedRun') else ''}{report['source']} | "
+        f"{report['messageCount']} messages | {len(report['cases'])} cases",
+        flush=True,
+    )
+    if report.get("mailbox"):
+        counts = Counter(case["delivery"] for case in report["cases"])
+        destination = "local outbox" if report["mode"] == "sandbox" else "SMTP accepted"
+        print(
+            f"{counts['sent']} {destination} | {counts['held']} held | "
+            f"{counts['preview']} preview | {counts['pending'] + counts['uncertain']} to reconcile",
+            flush=True,
+        )
+
+
+def serve(source: dict | Callable[[], dict], port: int, interval: int = 0) -> None:
     """Serve the in-memory report and review UI on loopback until interrupted.
 
     Pass port zero to let the operating system choose an available port.
     """
     web = ROOT / "web"
+    poll = source if callable(source) else None
     assets = {
         "/": ("text/html", (web / "index.html").read_bytes()),
         "/app.js": ("text/javascript", (web / "app.js").read_bytes()),
         "/style.css": ("text/css", (web / "style.css").read_bytes()),
-        "/queue.json": ("application/json", json.dumps(report, ensure_ascii=False).encode()),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -185,17 +207,24 @@ def serve(
         """Poll serially so a slow model call cannot start overlapping cycles."""
         if poll is None:
             return
+        latest = report
         while not stop.wait(interval):
             try:
                 latest = poll()
-                assets["/queue.json"] = ("application/json", json.dumps(latest).encode())
+                snapshot = latest
             except (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, KeyError):
+                snapshot = dict(latest, pollFailed=True)
                 print(
                     "Mailbox update failed. Keeping the previous queue and retrying.",
                     file=sys.stderr,
                 )
+            assets["/queue.json"] = ("application/json", json.dumps(snapshot).encode())
 
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        # Bind before the first poll. A port conflict must never trigger an SMTP attempt.
+        report = poll() if poll else source
+        print_summary(report)
+        assets["/queue.json"] = ("application/json", json.dumps(report).encode())
         print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
         if poll and interval:
             Thread(target=refresh, daemon=True).start()
@@ -208,30 +237,35 @@ def serve(
 def main(argv: list[str] | None = None) -> int | None:
     """Select one input mode before any network connection or model request."""
     args = arguments(argv)
+    resources = ExitStack()
     try:
         config = {} if args.demo else read_json(args.config or ROOT / "config/kelvin.json")
         mode = args.mode or config.get("mode", "local")
-        poll, interval = None, 0
         if mode == "local":
             if args.once:
                 raise SystemExit("Use --build for local JSON or --once for a mailbox.")
             report = load_report(args, config)
+            if args.build:
+                print_summary(report)
+            else:
+                serve(report, args.port)
         elif mode in ("sandbox", "live"):
             if args.build or args.input or args.output:
                 raise SystemExit("Mailbox modes use --once and their configured input and output.")
             interval = config["mailbox"]["pollSeconds"]
             if isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0:
                 raise SystemExit("Set mailbox.pollSeconds to a positive number of seconds.")
+            if mode == "sandbox" and config["mailbox"]["sandboxTicketApiUrl"] is None:
+                from src.sandbox import example_service
+
+                config = resources.enter_context(example_service(config, ROOT))
             poll = mailbox_poll(config, mode)
-            report = poll()
+            if args.once:
+                print_summary(poll())
+            else:
+                serve(poll, args.port, interval)
         else:
             raise SystemExit("Choose local, sandbox or live mode.")
-        print(
-            f"{'Saved run | ' if args.demo else ''}{report['source']} | "
-            f"{report['messageCount']} messages | {len(report['cases'])} cases"
-        )
-        if not args.build and not args.once:
-            serve(report, args.port, poll, interval)
     except KeyboardInterrupt:
         return 0
     except (OSError, sqlite3.Error):
@@ -242,6 +276,8 @@ def main(argv: list[str] | None = None) -> int | None:
         sys.exit(
             "Review failed. Check the input, configuration and model access. Use --demo for saved results."
         )
+    finally:
+        resources.close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 /**
- * Browser-only review queue. The server supplies an immutable report.
+ * Browser-only review queue. The server supplies read-only snapshots.
  * Decisions stay in this browser and are included alongside suggestions on export.
  */
 const paths = {
@@ -44,7 +44,7 @@ const badge = (route, priority) =>
 
 // The display mode must not change the storage key for an identical report.
 const { savedRun, ...report } = await fetch('/queue.json').then((r) => r.json());
-const { brand, cases, exportedAt, timeZone, zoneLabel } = report;
+const { brand, cases, timeZone, zoneLabel } = report;
 const sandbox = report.mode === 'sandbox';
 const deliveryLabels = {
   sent: sandbox ? 'Local outbox' : 'Sent via SMTP',
@@ -167,10 +167,12 @@ function evidence(c) {
       ticket
         ? `${ticket.product ? '<span>' + escape(ticket.product) + '</span>' : ''}<span>${escape(status)}</span>
     ${schedule(ticket)}
-    <small>Exported ${c.exportedAt ? date(c.exportedAt) + ' · ' : ''}${time(c.exportedAt || exportedAt)} ${escape(zoneLabel)}</small>`
+    <small>${c.checkedAt ? 'Checked ' + date(c.checkedAt) + ' · ' + time(c.checkedAt) : 'Exported ' + time(c.exportedAt || report.exportedAt)} ${escape(zoneLabel)}</small>`
         : c.order
           ? 'Order data unavailable'
-          : 'No unique match'
+          : report.mailbox
+            ? 'No verified booking'
+            : 'No unique match'
     }</div>`;
 }
 
@@ -215,7 +217,7 @@ function detail(c, position, length) {
     </div>
     <div class="contents">
       <h2>${escape(c.messages[0].subject)}</h2>
-      ${grouped ? '<p class="warning">Grouped by ticket number. Verify these messages are from the same customer.</p>' : ''}
+      ${grouped ? (report.mailbox ? '<p class="warning">Grouped by sender and email thread.</p>' : '<p class="warning">Grouped by ticket number. Verify these messages are from the same customer.</p>') : ''}
       ${c.messages
         .map(
           (m, index) => `<div class="message">
@@ -350,9 +352,12 @@ function reset() {
 
 document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
 function showSummary() {
-  const { exportedAt, messageCount } = report;
+  const { exportedAt, polledAt, messageCount, pollFailed } = report;
+  const stamp = polledAt
+    ? `${pollFailed ? 'Update failed · last success' : 'Last poll'} ${date(polledAt)} ${time(polledAt)} ${escape(zoneLabel)}`
+    : date(exportedAt);
   $('#summary').innerHTML =
-    `${icon('calendar')}${date(exportedAt)} <span>·</span> ${messageCount} message${messageCount === 1 ? '' : 's'} <span>·</span> ${cases.length} case${cases.length === 1 ? '' : 's'}
+    `${icon('calendar')}${stamp} <span>·</span> ${messageCount} message${messageCount === 1 ? '' : 's'} <span>·</span> ${cases.length} case${cases.length === 1 ? '' : 's'}
   <span class="source">${savedRun ? 'Saved run · ' : ''}${escape(report.source)}</span>`;
 }
 
@@ -362,17 +367,17 @@ async function refreshQueue() {
   try {
     const next = await fetch('/queue.json').then((r) => r.json());
     if (editing || next.mailbox !== report.mailbox) return;
-    if (JSON.stringify(next.cases) === JSON.stringify(cases)) return;
-    cases.splice(0, cases.length, ...next.cases);
-    Object.assign(report, next, { cases });
+    const changed = JSON.stringify(next.cases) !== JSON.stringify(cases);
+    if (changed) cases.splice(0, cases.length, ...next.cases);
+    Object.assign(report, { pollFailed: false }, next, { cases });
     showSummary();
-    render();
+    if (changed) render();
   } catch {
     toast('Queue refresh failed. Showing the last successful review.');
   }
 }
 showSummary();
-if (report.mailbox) setInterval(refreshQueue, 15000);
+if (report.mailbox && !savedRun) setInterval(refreshQueue, 15000);
 $('#filters').onclick = (event) => {
   const button = event.target.closest('button');
   if (button) {
