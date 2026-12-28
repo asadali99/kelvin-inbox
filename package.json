@@ -1,0 +1,11 @@
+{
+  "name": "kelvin-inbox",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/run.js --serve",
+    "build": "node src/run.js",
+    "test": "node --test"
+  }
+}

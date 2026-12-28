@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inbox review · Kelvin</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand">
+          <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#354fd6" />
+            <path fill="white" d="M9 8h5.5v20H9zM16 17l6.9-9H29L21.1 18 29 28h-6.5L16 19.3z" /></svg
+          >Kelvin
+        </div>
+        <span class="workspace">Customer operations</span>
+        <span class="mode"><i data-icon="shield"></i>Review only</span>
+        <button id="export"><i data-icon="download"></i>Export reviews</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div>
+          <h1>Inbox review</h1>
+          <div id="summary"></div>
+        </div>
+        <div class="progress" id="progress"></div>
+      </div>
+      <nav id="filters" aria-label="Case type"></nav>
+      <div class="panels">
+        <section class="queue" aria-label="Cases">
+          <div class="tools">
+            <label class="search"
+              ><i data-icon="search"></i
+              ><input
+                id="search"
+                type="search"
+                placeholder="Search messages or ticket ID"
+                aria-label="Search messages or ticket ID"
+            /></label>
+            <label class="select" title="Review status"
+              ><i data-icon="filter"></i>
+              <select id="status" aria-label="Review status">
+                <option value="all">All cases</option>
+                <option value="open">Unreviewed</option>
+                <option value="done">Reviewed</option>
+              </select>
+            </label>
+          </div>
+          <div id="list"></div>
+        </section>
+        <section id="detail" aria-label="Case details"></section>
+      </div>
+    </main>
+    <div id="toast" role="status"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+.env*
+*.pem
+*.key
+node_modules/
+output/playwright/
+.playwright-cli/
+*.log
+kelvin-reviews*.json
+.DS_Store

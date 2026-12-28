@@ -1,0 +1,618 @@
+{
+  "exportedAt": "2026-12-11T07:00:00+05:30",
+  "messageCount": 24,
+  "cases": [
+    {
+      "id": "m11",
+      "ref": null,
+      "order": null,
+      "route": "escalate",
+      "topic": "Product safety",
+      "owner": "Safety lead",
+      "reason": "Possible risk of injury or damage. A service record cannot establish whether an appliance is safe.",
+      "action": "Call the on-duty safety lead now. Use the approved incident procedure and track the handoff until acknowledged.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m11",
+          "received": "2026-12-11T10:59:00+05:30",
+          "subject": "Burning smell from the microwave",
+          "body": "The microwave started smelling of burning plastic while heating milk and the display went off. I have unplugged it. Is it safe to use? Do I need a technician? Model KMW-25, bought in October.",
+          "topic": "Product safety",
+          "initialRoute": "escalate",
+          "disposition": "escalate",
+          "reviewWith": "m11"
+        }
+      ]
+    },
+    {
+      "id": "m03",
+      "ref": "SR-39877",
+      "order": null,
+      "route": "escalate",
+      "topic": "Service complaint",
+      "owner": "Service manager",
+      "reason": "The customer reports a repeat failure or formal dispute.",
+      "action": "Review the repair history and arrange a manager callback through a verified contact. Check whether the case needs reopening.",
+      "ticket": {
+        "ticket": "SR-39877",
+        "product": "Front-load washer",
+        "status": "closed",
+        "visit_date": "2026-12-04",
+        "slot": "10:00-13:00"
+      },
+      "draft": null,
+      "messages": [
+        {
+          "id": "m03",
+          "received": "2026-12-11T08:31:00+05:30",
+          "subject": "washing machine leaking AGAIN",
+          "body": "This is the third visit. Third. The technician replaced the same pipe twice and it is leaking again. If this is not fixed this week I am going to the consumer forum. SR-39877. Call me on [phone removed].",
+          "topic": "Service complaint",
+          "initialRoute": "escalate",
+          "disposition": "escalate",
+          "reviewWith": "m03"
+        }
+      ]
+    },
+    {
+      "id": "m08",
+      "ref": "SR-40141",
+      "order": null,
+      "route": "escalate",
+      "topic": "Sensitive data",
+      "owner": "Privacy lead",
+      "reason": "This message may contain an identity number or restricted information.",
+      "action": "Restrict access to the original. Check document handling with the privacy lead before continuing the claim. Do not forward attachments.",
+      "ticket": {
+        "ticket": "SR-40141",
+        "product": "Front-load washer",
+        "status": "awaiting_documents",
+        "visit_date": null,
+        "slot": null
+      },
+      "draft": null,
+      "messages": [
+        {
+          "id": "m08",
+          "received": "2026-12-11T10:02:00+05:30",
+          "subject": "Warranty claim documents",
+          "body": "Attaching my Aadhaar for the warranty claim as your technician asked. Aadhaar no [ID removed]. Ticket SR-40141. Invoice also attached.",
+          "topic": "Sensitive data",
+          "initialRoute": "escalate",
+          "disposition": "escalate",
+          "reviewWith": "m08"
+        }
+      ]
+    },
+    {
+      "id": "m20",
+      "ref": "SR-40093",
+      "order": null,
+      "route": "escalate",
+      "topic": "Staff conduct",
+      "owner": "Service manager",
+      "reason": "The customer reports a conduct or payment concern. Ticket closure does not resolve the allegation.",
+      "action": "Preserve the complaint for a manager. Check the visit record and payment policy before contacting the customer.",
+      "ticket": {
+        "ticket": "SR-40093",
+        "product": "Front-load washer",
+        "status": "closed",
+        "visit_date": "2026-12-10",
+        "slot": "10:00-13:00"
+      },
+      "draft": null,
+      "messages": [
+        {
+          "id": "m20",
+          "received": "2026-12-11T14:25:00+05:30",
+          "subject": "Wrong technician behaviour",
+          "body": "The technician who came yesterday for SR-40093 was rude to my mother and asked for ₹500 extra in cash 'for parts'. Is this your policy?",
+          "topic": "Staff conduct",
+          "initialRoute": "escalate",
+          "disposition": "escalate",
+          "reviewWith": "m20"
+        }
+      ]
+    },
+    {
+      "id": "m15",
+      "ref": "SR-40112",
+      "order": null,
+      "route": "manual",
+      "topic": "Visit follow-up",
+      "owner": "Dispatch",
+      "reason": "The customer is waiting for an update. A booked slot does not show technician location or arrival.",
+      "action": "Check with dispatch for the latest visit status. Verify the sender and provide one coordinated update.",
+      "ticket": {
+        "ticket": "SR-40112",
+        "product": "Split AC",
+        "status": "scheduled",
+        "visit_date": "2026-12-11",
+        "slot": "10:00-13:00"
+      },
+      "draft": null,
+      "messages": [
+        {
+          "id": "m01",
+          "received": "2026-12-11T08:02:00+05:30",
+          "subject": "Where is my technician?",
+          "body": "My AC service was booked for today between 10 and 1. Nobody has called. Ticket SR-40112. Please tell me when he will come.",
+          "topic": "Visit follow-up",
+          "initialRoute": "manual",
+          "disposition": "linked",
+          "reviewWith": "m15"
+        },
+        {
+          "id": "m07",
+          "received": "2026-12-11T09:41:00+05:30",
+          "subject": "Re: Where is my technician?",
+          "body": "Following up on my earlier mail. Still nobody. SR-40112. It is 9:40 now.",
+          "topic": "Visit follow-up",
+          "initialRoute": "manual",
+          "disposition": "linked",
+          "reviewWith": "m15"
+        },
+        {
+          "id": "m15",
+          "received": "2026-12-11T12:22:00+05:30",
+          "subject": "Re: Re: Where is my technician?",
+          "body": "Third mail. SR-40112. I took the day off for this. Very disappointed.",
+          "topic": "Visit follow-up",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m15"
+        }
+      ]
+    },
+    {
+      "id": "m02",
+      "ref": null,
+      "order": "KH-77821",
+      "route": "manual",
+      "topic": "Refund",
+      "owner": "Returns team",
+      "reason": "Service tickets contain no return or payment history.",
+      "action": "Verify the order and pickup in the returns system. Check the payment ledger before quoting a refund date.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m02",
+          "received": "2026-12-11T08:15:00+05:30",
+          "subject": "Refund",
+          "body": "I returned the mixer grinder on 2 December, courier picked it up. Still no refund. Order KH-77821.",
+          "topic": "Refund",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m02"
+        }
+      ]
+    },
+    {
+      "id": "m13",
+      "ref": "SR-40126",
+      "order": null,
+      "route": "manual",
+      "topic": "Booking change",
+      "owner": "Dispatch",
+      "reason": "The customer wants a change to a booking. The export is read-only.",
+      "action": "Verify ownership, check the live booking and record the requested change before confirming anything.",
+      "ticket": {
+        "ticket": "SR-40126",
+        "product": "Top-load washer",
+        "status": "scheduled",
+        "visit_date": "2026-12-12",
+        "slot": "14:00-17:00"
+      },
+      "draft": null,
+      "messages": [
+        {
+          "id": "m13",
+          "received": "2026-12-11T11:40:00+05:30",
+          "subject": "Cancel my service request",
+          "body": "Please cancel SR-40126, I got it fixed locally.",
+          "topic": "Booking change",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m13"
+        }
+      ]
+    },
+    {
+      "id": "m14",
+      "ref": null,
+      "order": null,
+      "route": "manual",
+      "topic": "Check reference",
+      "owner": "Service desk",
+      "reason": "There is no single complete service reference.",
+      "action": "Ask for the full service ticket number or clarify which request this concerns. Never guess a nearby match.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m14",
+          "received": "2026-12-11T12:05:00+05:30",
+          "subject": "Status update needed",
+          "body": "SR-4011 status please, booked on Monday.",
+          "topic": "Check reference",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m14"
+        }
+      ]
+    },
+    {
+      "id": "m18",
+      "ref": null,
+      "order": "KH-77960",
+      "route": "manual",
+      "topic": "Refund",
+      "owner": "Returns team",
+      "reason": "Service tickets contain no return or payment history.",
+      "action": "Verify the order and pickup in the returns system. Check the payment ledger before quoting a refund date.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m18",
+          "received": "2026-12-11T13:36:00+05:30",
+          "subject": "Refund status KH-77960",
+          "body": "Returned the air fryer last week. When will I get my money back?",
+          "topic": "Refund",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m18"
+        }
+      ]
+    },
+    {
+      "id": "m21",
+      "ref": "SR-40160",
+      "order": null,
+      "route": "manual",
+      "topic": "No ticket match",
+      "owner": "Service desk",
+      "reason": "The exact reference is missing or duplicated in the export.",
+      "action": "Check the live system using the full reference. Do not assume the ticket does not exist.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m21",
+          "received": "2026-12-11T15:01:00+05:30",
+          "subject": "Service date?",
+          "body": "Ticket SR-40160, when is the visit?",
+          "topic": "No ticket match",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m21"
+        }
+      ]
+    },
+    {
+      "id": "m23",
+      "ref": null,
+      "order": null,
+      "route": "manual",
+      "topic": "New booking",
+      "owner": "Service desk",
+      "reason": "Booking requirements and installation coverage are missing from this export.",
+      "action": "Check the approved booking process and eligibility for the purchase channel. Give the customer the verified next step.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m23",
+          "received": "2026-12-11T16:12:00+05:30",
+          "subject": "Geyser installation",
+          "body": "I want to book installation for a new geyser I bought from Amazon. How do I do that?",
+          "topic": "New booking",
+          "initialRoute": "manual",
+          "disposition": "manual",
+          "reviewWith": "m23"
+        }
+      ]
+    },
+    {
+      "id": "m04",
+      "ref": "SR-40130",
+      "order": null,
+      "route": "draft",
+      "topic": "Service status",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40130",
+        "product": "Refrigerator",
+        "status": "unassigned",
+        "visit_date": null,
+        "slot": null
+      },
+      "draft": "Namaste,\n\n11 Dec, 07:00 IST ke update ke mutabik, SR-40130 ke liye abhi technician assign nahi hua hai. Visit ka time abhi tay nahi hua hai.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m04",
+          "received": "2026-12-11T08:47:00+05:30",
+          "subject": "technician kab aayega",
+          "body": "Bhaiya mera fridge repair ka ticket SR-40130 hai, technician kab aayega? Kal se wait kar rahe hain.",
+          "topic": "Service status",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m04"
+        }
+      ]
+    },
+    {
+      "id": "m05",
+      "ref": "SR-40087",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40087",
+        "product": "Split AC",
+        "status": "scheduled",
+        "visit_date": "2026-12-12",
+        "slot": "14:00-17:00"
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40087 is scheduled for 12 December 2026 between 14:00 and 17:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m05",
+          "received": "2026-12-11T09:05:00+05:30",
+          "subject": "Status of my service request",
+          "body": "Hi, could you share the status of SR-40087? Thanks.",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m05"
+        }
+      ]
+    },
+    {
+      "id": "m09",
+      "ref": "SR-40155",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40155",
+        "product": "Dishwasher",
+        "status": "scheduled",
+        "visit_date": "2026-12-15",
+        "slot": "10:00-13:00"
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40155 is scheduled for 15 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m09",
+          "received": "2026-12-11T10:18:00+05:30",
+          "subject": "When will my service happen",
+          "body": "Ticket SR-40155. Please confirm the date.",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m09"
+        }
+      ]
+    },
+    {
+      "id": "m10",
+      "ref": "SR-40102",
+      "order": null,
+      "route": "draft",
+      "topic": "Service status",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40102",
+        "product": "Chimney",
+        "status": "awaiting_part",
+        "visit_date": null,
+        "slot": null
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, SR-40102 is waiting for a part. There is no visit date on record yet.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m10",
+          "received": "2026-12-11T10:33:00+05:30",
+          "subject": "Status",
+          "body": "SR-40102 status please",
+          "topic": "Service status",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m10"
+        }
+      ]
+    },
+    {
+      "id": "m22",
+      "ref": "SR-40099",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40099",
+        "product": "Refrigerator",
+        "status": "scheduled",
+        "visit_date": "2026-12-12",
+        "slot": "10:00-13:00"
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40099 is scheduled for 12 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m12",
+          "received": "2026-12-11T11:14:00+05:30",
+          "subject": "Service request status",
+          "body": "Can you tell me when SR-40099 is scheduled? I need to take leave from work.",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "linked",
+          "reviewWith": "m22"
+        },
+        {
+          "id": "m22",
+          "received": "2026-12-11T15:30:00+05:30",
+          "subject": "Status please",
+          "body": "SR-40099 again. Is it tomorrow or not?",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m22"
+        }
+      ]
+    },
+    {
+      "id": "m17",
+      "ref": "SR-40144",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40144",
+        "product": "Split AC",
+        "status": "scheduled",
+        "visit_date": "2026-12-12",
+        "slot": "14:00-17:00"
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40144 is scheduled for 12 December 2026 between 14:00 and 17:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m17",
+          "received": "2026-12-11T13:10:00+05:30",
+          "subject": "Technician visit",
+          "body": "My service SR-40144 - is it confirmed for tomorrow?",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m17"
+        }
+      ]
+    },
+    {
+      "id": "m19",
+      "ref": "SR-40118",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40118",
+        "product": "Water purifier",
+        "status": "scheduled",
+        "visit_date": "2026-12-13",
+        "slot": "10:00-13:00"
+      },
+      "draft": "Hello,\n\nAccording to our records as of 11 Dec, 07:00 IST, your visit for SR-40118 is scheduled for 13 December 2026 between 10:00 and 13:00 IST. This is a visit window, so the exact arrival time may vary.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m19",
+          "received": "2026-12-11T14:02:00+05:30",
+          "subject": "Status",
+          "body": "Hi, SR-40118, any update?",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m19"
+        }
+      ]
+    },
+    {
+      "id": "m24",
+      "ref": "SR-40133",
+      "order": null,
+      "route": "draft",
+      "topic": "Visit schedule",
+      "owner": "Service desk",
+      "reason": "A routine status question matches one service record. The draft uses only the exported booking details.",
+      "action": "Verify the sender owns the ticket and refresh its status before using this draft.",
+      "ticket": {
+        "ticket": "SR-40133",
+        "product": "Microwave",
+        "status": "scheduled",
+        "visit_date": "2026-12-14",
+        "slot": "14:00-17:00"
+      },
+      "draft": "Namaste,\n\n11 Dec, 07:00 IST ke update ke mutabik, SR-40133 ke liye visit 14 December 2026 ko 14:00 se 17:00 IST ke beech scheduled hai. Yeh time slot hai, exact arrival time nahi.\n\nKelvin Home Appliances",
+      "messages": [
+        {
+          "id": "m24",
+          "received": "2026-12-11T16:40:00+05:30",
+          "subject": "service request",
+          "body": "sr 40133 kab hoga please batao",
+          "topic": "Visit schedule",
+          "initialRoute": "draft",
+          "disposition": "draft",
+          "reviewWith": "m24"
+        }
+      ]
+    },
+    {
+      "id": "m06",
+      "ref": null,
+      "order": null,
+      "route": "other",
+      "topic": "Supplier invoice",
+      "owner": "Accounts payable",
+      "reason": "This appears to be a supplier payment request.",
+      "action": "Route to accounts payable for vendor verification. Keep it out of the customer reply queue.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m06",
+          "received": "2026-12-11T09:20:00+05:30",
+          "subject": "Invoice 2291 – payment reminder",
+          "body": "Dear team, this is a reminder that invoice 2291 for compressor spares (Lot 14) is overdue by 21 days. Kindly arrange payment. Regards, Accounts, Sharma Cooling Components Pvt Ltd.",
+          "topic": "Supplier invoice",
+          "initialRoute": "other",
+          "disposition": "other",
+          "reviewWith": "m06"
+        }
+      ]
+    },
+    {
+      "id": "m16",
+      "ref": null,
+      "order": null,
+      "route": "other",
+      "topic": "Sales outreach",
+      "owner": "Office admin",
+      "reason": "This looks like a sales pitch rather than a service request.",
+      "action": "Check the sender and archive or forward internally under the vendor policy.",
+      "ticket": null,
+      "draft": null,
+      "messages": [
+        {
+          "id": "m16",
+          "received": "2026-12-11T12:48:00+05:30",
+          "subject": "Partnership",
+          "body": "Hi, we run an AI customer support platform used by 200+ brands. Would love 15 minutes to show you how we can cut your ticket volume by 60%.",
+          "topic": "Sales outreach",
+          "initialRoute": "other",
+          "disposition": "other",
+          "reviewWith": "m16"
+        }
+      ]
+    }
+  ]
+}
